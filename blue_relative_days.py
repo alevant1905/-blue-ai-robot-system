@@ -266,33 +266,68 @@ def gloss_absolute_dates(text: str, now: When = None, *, window: int = 7,
     return _WEEKDAY_DATE_RE.sub(render, text)
 
 
-def _dates_at(text: str, today: date) -> List[Tuple[int, date]]:
-    found: List[Tuple[int, date]] = []
+# How far before the day a forward-looking line was written one of its
+# year-less dates may still lie: "how the Oct 5 class went", written Oct 6.
+_LOOKBACK_DAYS = 31
+
+
+def _written_date(month: int, day: int, year: Optional[str],
+                  written_on: date) -> Optional[date]:
+    """The date a line that looks ahead, written on `written_on`, meant by a
+    month and day: a written year, else the first such date no more than a
+    month before that day. "By Apr 30" and "the defense on Fri Jun 11",
+    written Oct 6, are next year's; read as the nearest, each was a date gone
+    by and retired the day it was written. The weekday beside a date does
+    not pick the year: a model-written one can be wrong, and a year off is
+    worse than a weekday off.
+    """
+    if not year:
+        for y in (written_on.year - 1, written_on.year, written_on.year + 1):
+            try:
+                candidate = date(y, month, day)
+            except ValueError:
+                continue
+            if candidate >= written_on - timedelta(days=_LOOKBACK_DAYS):
+                return candidate
+    return _nearest_date(month, day, year, written_on)
+
+
+def _dates_at(text: str, today: date, written_on: Optional[date] = None
+              ) -> List[Tuple[int, int, date]]:
+    """(start, end, date) for each date written out in `text`, in order."""
+    found: List[Tuple[int, int, date]] = []
     for match in _MONTH_DAY_RE.finditer(text):
-        day = _nearest_date(_month_number(match.group("month")),
-                            int(match.group("day")), match.group("year"), today)
+        month, number = _month_number(match.group("month")), int(match.group("day"))
+        day = (_written_date(month, number, match.group("year"), written_on)
+               if written_on is not None
+               else _nearest_date(month, number, match.group("year"), today))
         if day is not None:
-            found.append((match.start(), day))
+            found.append((match.start(), match.end(), day))
     for match in _ISO_DATE_RE.finditer(text):
         try:
-            found.append((match.start(), date(int(match.group("year")),
-                                              int(match.group("month")),
-                                              int(match.group("day")))))
+            found.append((match.start(), match.end(),
+                          date(int(match.group("year")),
+                               int(match.group("month")),
+                               int(match.group("day")))))
         except ValueError:
             continue
-    return sorted(found, key=lambda pair: pair[0])
+    return sorted(found, key=lambda found_at: found_at[0])
 
 
 def dates_named(text: str, now: When = None, *,
-                tz: Optional[tzinfo] = None) -> List[date]:
+                tz: Optional[tzinfo] = None,
+                written_on: Optional[date] = None) -> List[date]:
     """Every calendar date written out in `text` ('Fri Sep 25', 'September
-    25th', '2026-09-25'), in order. Day words are not dates here."""
+    25th', '2026-09-25'), in order. Day words are not dates here.
+
+    `written_on`: the day a line that looks ahead was written, for its
+    year-less dates (_written_date)."""
     if not text:
         return []
     today = _local_date(now if now is not None else datetime.now(), tz)
     if today is None:
         return []
-    return [day for _, day in _dates_at(text, today)]
+    return [day for _, _, day in _dates_at(text, today, written_on)]
 
 
 # "on Fri Sep 25", "by Oct 9", "for Friday, Sept 25": a date that says when
@@ -302,18 +337,66 @@ _WHEN_BEFORE_RE = re.compile(
     rf"(?:(?:{_WEEKDAY_ALT})\.?,?\s+)?$",
     re.I,
 )
+# A date that names an event the line looks back on, not when its own
+# expectation happens. anchor_relative_days writes "yesterday's report" as
+# "Mon Oct 5's report", "the report Alex submitted yesterday" as "submitted
+# on Mon Oct 5", and "how the lecture went yesterday" as "went on Mon Oct 5";
+# read as when, each FOCUS or NEXT EXPECTATION written so the next morning
+# was retired by the pass that wrote it (review of P3-1, 2026-10-06).
+_GLOSS = r"(?:\s*\([^)]*\))?"
+_POSSESSIVE_AFTER_RE = re.compile(_GLOSS + r"['’]s\b", re.I)
+# A participle that schedules is no past event ("the exam scheduled on Fri
+# Oct 9"), and neither is a passive one ("will be graded on Fri Oct 9").
+_SCHEDULING_WORDS = (r"scheduled|rescheduled|planned|booked|arranged|slated|"
+                     r"moved|postponed|expected|timed|fixed|set|needed|"
+                     r"required|based|due")
+_PAST_VERB = (r"(?:went|was|were|had|did|happened|took place|turned out|ran|"
+              r"came|met|taught|gave|held|wrote|sent|got|left|said|told|"
+              rf"(?!(?:{_SCHEDULING_WORDS})\b)[a-z]{{2,}}ed)")
+_PAST_VERB_BEFORE_RE = re.compile(
+    r"(?<!\bbe\s)(?<!\bbeing\s)(?<!\bbeen\s)(?<!\bget\s)(?<!\bgets\s)"
+    rf"\b{_PAST_VERB}\s+on\s+(?:(?:{_WEEKDAY_ALT})\.?,?\s+)?$",
+    re.I,
+)
+_PAST_VERB_AFTER_RE = re.compile(_GLOSS + rf",?\s+{_PAST_VERB}\b", re.I)
+# "how the class on Mon Oct 5 went", "feedback from the meeting on Fri Oct
+# 2", "after the lecture on …": the expectation follows the dated event. The
+# determiner keeps "back from Toronto on Fri Oct 9" an event.
+_REFERENCE_BEFORE_RE = re.compile(
+    r"\b(?:how|whether|after|from|about|following|regarding|since)\s+"
+    r"(?:the|his|her|my|our|their|this|that|a|an|[a-z]+['’]s)\s+"
+    r"(?:[\w-]+\s+){0,3}on\s+"
+    rf"(?:(?:{_WEEKDAY_ALT})\.?,?\s+)?$",
+    re.I,
+)
 
 
 def event_dates(text: str, now: When = None, *,
-                tz: Optional[tzinfo] = None) -> List[date]:
-    """The dates in `text` written as when something happens."""
+                tz: Optional[tzinfo] = None,
+                written_on: Optional[date] = None) -> List[date]:
+    """The dates in `text` written as when something happens.
+
+    Not a possessive ("on Mon Oct 5's report"), a date after a past-tense
+    verb ("went on Mon Oct 5") or before one ("the class on Mon Oct 5
+    went"), or one inside "how / from / after the … on <date>": those name
+    an event the line looks back on. `written_on` as for dates_named."""
     if not text:
         return []
     today = _local_date(now if now is not None else datetime.now(), tz)
     if today is None:
         return []
-    return [day for start, day in _dates_at(text, today)
-            if _WHEN_BEFORE_RE.search(text[:start])]
+    found = []
+    for start, end, day in _dates_at(text, today, written_on):
+        before = text[:start]
+        if not _WHEN_BEFORE_RE.search(before):
+            continue
+        if (_POSSESSIVE_AFTER_RE.match(text, end)
+                or _PAST_VERB_AFTER_RE.match(text, end)
+                or _PAST_VERB_BEFORE_RE.search(before)
+                or _REFERENCE_BEFORE_RE.search(before)):
+            continue
+        found.append(day)
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -365,9 +448,9 @@ def time_until_words(start: datetime, now: datetime) -> str:
 _ASKS_DAY_MATH_RE = re.compile(
     r"\bhow (?:many|much) (?:more )?(?:days?|weeks?|sleeps?|nights?|months?)\b"
     r"|\bhow (?:long|soon|far)\b[^?.!\n]{0,40}"
-    r"\b(?:until|till|til|before|away|off|left|to go|from now)\b"
+    r"\b(?:until|till|til|before|away|off|left|to go|from now|ago|since)\b"
     r"|\b(?:what|which) (?:day|date|weekday)\b"
-    r"|\bwhat(?:['’]s| is) the date\b"
+    r"|\bwhat(?:['’]s| is| was) the date\b"
     r"|\b(?:days?|weeks?|sleeps?) (?:left|until|till|til|to go)\b",
     re.I,
 )
@@ -423,6 +506,44 @@ _OCCASIONS = (
 )
 
 
+# Which way a day asked about lies: "how many days since friday?", "what
+# date was monday?", "what day was the 28th?" ask about one gone by. Read
+# forward, "since friday" on Tue Oct 6 was put in <now> as "The coming
+# Friday is Friday, October 9, 2026, 3 days from today" — under "do NOT
+# recompute" — when it was Fri Oct 2, 4 days ago (review of P3-1).
+_TENSE_CUE_RE = re.compile(
+    r"(?P<back>\b(?:since|ago|was|were|did|had|been|last|past|went)\b)"
+    r"|(?P<ahead>\b(?:until|till|til|before|is|are|will|does|do|away|left|"
+    r"to go|from now|(?:what|when|it|that|there|how)['’]s)\b)",
+    re.I,
+)
+_CLAUSE_END_RE = re.compile(r"[?.!;\n]")
+
+
+def _asks_back(text: str, start: int, end: int) -> bool:
+    """Whether the day named at text[start:end] is asked about as past: the
+    nearest tense word before it in its sentence decides, else the first one
+    after it ("friday was how many days ago?"); with none, it is ahead."""
+    clause_start = max((m.end() for m in _CLAUSE_END_RE.finditer(text, 0, start)),
+                       default=0)
+    before = list(_TENSE_CUE_RE.finditer(text, clause_start, start))
+    if before:
+        return bool(before[-1].group("back"))
+    clause_end = _CLAUSE_END_RE.search(text, end)
+    after = _TENSE_CUE_RE.search(
+        text, end, clause_end.start() if clause_end else len(text))
+    return bool(after and after.group("back"))
+
+
+def _last_before(today: date, make) -> date:
+    """The occasion's most recent date before today."""
+    for year in (today.year + 1, today.year, today.year - 1):
+        day = make(year)
+        if day < today:
+            return day
+    return make(today.year - 2)
+
+
 def date_distance(target: date, today: date) -> str:
     """'22 days (3 weeks and 1 day) from today', 'TODAY', '4 days ago'."""
     days = (target - today).days
@@ -452,8 +573,11 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
     "what day is…", "how long until…"): a weekday ("this Friday", "next
     Friday" — both readings, since people mean either — "last Friday"),
     "in 3 weeks" / "10 days from now", an ISO date, "the 28th", and a few
-    holidays. Month-name dates ("October 28th") are worked out for every
-    message by bluetools._mentioned_date_intervals and are not repeated here.
+    holidays. A bare weekday, "the 28th" or a holiday asked about as past
+    ("since friday", "what date was monday", "what day was the 28th") is the
+    one gone by; otherwise the coming one. Month-name dates ("October 28th")
+    are worked out for every message by bluetools._mentioned_date_intervals
+    and are not repeated here.
     """
     if not text or not _ASKS_DAY_MATH_RE.search(text):
         return []
@@ -484,6 +608,15 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
                 f"{long_date(first)} ({date_distance(first, today)}); the one "
                 f"after is {long_date(second)} ({date_distance(second, today)}).",
                 ("weekday", first))
+        elif which == "" and _asks_back(text, match.start(), match.end()):
+            day = today - timedelta(days=(today.weekday() - weekday) % 7 or 7)
+            if ahead == 0:
+                add(f"Today is {long_date(today)}; the {name} before was "
+                    f"{long_date(day)}, {date_distance(day, today)}.",
+                    ("weekday", day))
+            else:
+                add(f"The most recent {name} was {long_date(day)}, "
+                    f"{date_distance(day, today)}.", ("weekday", day))
         else:
             day = today + timedelta(days=ahead)
             if ahead == 0:
@@ -530,24 +663,38 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
                 add(f"{long_date(day)} is {date_distance(day, today)}.",
                     ("date", day))
             continue
+        back = _asks_back(text, match.start(), match.end())
         year, month = today.year, today.month
         for _ in range(3):
             try:
                 day = date(year, month, n)
-                if day >= today:
+                if (day < today) if back else (day >= today):
                     break
             except ValueError:
                 pass
-            month += 1
+            month += -1 if back else 1
             if month > 12:
                 year, month = year + 1, 1
+            elif month < 1:
+                year, month = year - 1, 12
         else:
             continue
-        add(f"The next {match.group('ordinal')} is {long_date(day)}, "
-            f"{date_distance(day, today)}.", ("date", day))
+        if back:
+            add(f"The most recent {match.group('ordinal')} was "
+                f"{long_date(day)}, {date_distance(day, today)}.", ("date", day))
+        else:
+            add(f"The next {match.group('ordinal')} is {long_date(day)}, "
+                f"{date_distance(day, today)}.", ("date", day))
 
     for pattern, label, make in _OCCASIONS:
-        if pattern.search(text):
+        found = pattern.search(text)
+        if not found:
+            continue
+        if _asks_back(text, found.start(), found.end()):
+            day = _last_before(today, make)
+            add(f"{label} was {long_date(day)}, {date_distance(day, today)}.",
+                ("occasion", label))
+        else:
             day = _next_on_or_after(today, make)
             add(f"{label} is {long_date(day)}, {date_distance(day, today)}.",
                 ("occasion", label))

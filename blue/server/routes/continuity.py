@@ -580,20 +580,98 @@ _LOOKS_AHEAD_RE = re.compile(
 )
 
 
-def _retire_passed_expectations(workspace: str, today: date) -> str:
+_EXPECTATION_LABELS = ("FOCUS", "NEXT EXPECTATION")
+# The continuity store's meta row with the day each of those lines was
+# written: {"FOCUS": {"key": <its words>, "written": "2026-10-06"}, ...}.
+_EXPECTATIONS_WRITTEN_KEY = "expectations_written"
+
+
+def _line_key(line: str) -> str:
+    return _flat_words((line or "").split(":", 1)[-1])
+
+
+def _expectations_written(record: Optional[str], workspace: str) -> Dict[str, date]:
+    """label -> the day its line in `workspace` was written, from the stored
+    record. A line with other words than the record's (edited by hand, or
+    from before records were kept) has no day."""
+    try:
+        data = json.loads(record or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    lines = _workspace_lines(workspace)
+    out: Dict[str, date] = {}
+    for label in _EXPECTATION_LABELS:
+        entry = data.get(label)
+        if (not isinstance(entry, dict) or label not in lines
+                or entry.get("key") != _line_key(lines[label])):
+            continue
+        try:
+            out[label] = date.fromisoformat(str(entry.get("written")))
+        except ValueError:
+            continue
+    return out
+
+
+def _expectations_written_now(workspace: str, stored_workspace: str,
+                              written: Dict[str, date],
+                              today: date) -> Dict[str, date]:
+    """The days after a reflection pass: a line with other words than the
+    stored one was written `today`; one carried forward unchanged keeps the
+    day it had, or none."""
+    lines = _workspace_lines(workspace)
+    stored = _workspace_lines(stored_workspace)
+    out: Dict[str, date] = {}
+    for label in _EXPECTATION_LABELS:
+        if label not in lines:
+            continue
+        if _line_key(lines[label]) != _line_key(stored.get(label, "")):
+            out[label] = today
+        elif label in written:
+            out[label] = written[label]
+    return out
+
+
+def _expectations_record(workspace: str, written: Dict[str, date]) -> str:
+    lines = _workspace_lines(workspace)
+    return json.dumps({
+        label: {"key": _line_key(lines[label]), "written": day.isoformat()}
+        for label, day in written.items() if label in lines
+    })
+
+
+def _retire_passed_expectations(workspace: str, today: date,
+                                written: Optional[Dict[str, date]] = None
+                                ) -> str:
     """Replace a FOCUS or NEXT EXPECTATION line whose dated event has passed:
     it says when the event is ("on Fri Sep 25", "by Oct 9"), and every date
     it names is before `today`. "Feedback on the Fri Oct 2 report" only
-    names a day; undated lines are left alone."""
+    names a day; undated lines are left alone.
+
+    `written`: label -> the day that line was written. Only an event still
+    ahead on that day (or on it) can pass. So a reflection never retires a
+    line it has just written: on Tue Oct 6 "Awaiting Alex's feedback on
+    yesterday's reading report", dated for storage as "on Mon Oct 5's
+    reading report", was replaced by "what I was anticipating for Mon Oct 5
+    has passed" in the same commit (review of P3-1). A line with no known
+    day is judged by its words (event_dates leaves out the possessive and
+    "how the class on Mon Oct 5 went")."""
     lines = _workspace_lines(workspace)
     changed = False
-    for label in ("FOCUS", "NEXT EXPECTATION"):
+    for label in _EXPECTATION_LABELS:
         line = lines.get(label)
         if not line:
             continue
         body = line.split(":", 1)[1]
-        events = event_dates(body, today)
-        if not events or max(dates_named(body, today)) >= today:
+        since = (written or {}).get(label)
+        # Year-less dates as the line meant them when written: "by Apr 30",
+        # written in October, is next April's.
+        base = since or today
+        events = [day for day in event_dates(body, today, written_on=base)
+                  if since is None or day >= since]
+        if (not events
+                or max(dates_named(body, today, written_on=base)) >= today):
             continue
         if label == "FOCUS" and not _LOOKS_AHEAD_RE.search(body):
             continue
@@ -1195,12 +1273,21 @@ class RobotContinuity:
             reflected["workspace"] = _cap_duet_belief_confidence(
                 reflected["workspace"], workspace.get("workspace") or "")
         # Dates, never day words, in what is stored; and a FOCUS or NEXT
-        # EXPECTATION whose day has gone by is retired here, at the source.
-        # After the parse, so the invariants above saw the model's own words.
+        # EXPECTATION whose day has gone by since it was written is retired
+        # here, at the source — never one this pass wrote. After the parse,
+        # so the invariants above saw the model's own words.
+        stored_workspace = workspace.get("workspace") or ""
+        dated_workspace = _dated_workspace(
+            reflected["workspace"], stored_workspace, now_local)
+        written = _expectations_written_now(
+            dated_workspace, stored_workspace,
+            _expectations_written(
+                self.store.get_meta(_EXPECTATIONS_WRITTEN_KEY), stored_workspace),
+            now_local.date())
         reflected["workspace"] = _clip_workspace(_retire_passed_expectations(
-            _dated_workspace(reflected["workspace"],
-                             workspace.get("workspace") or "", now_local),
-            now_local.date()))
+            dated_workspace, now_local.date(), written))
+        written = _expectations_written_now(
+            reflected["workspace"], stored_workspace, written, now_local.date())
         reflected["episode_summary"] = anchor_relative_days(
             reflected["episode_summary"], now_local, now_local, gloss=False,
             force=True, tz=_LOCAL_TZ)
@@ -1221,6 +1308,8 @@ class RobotContinuity:
             valence=reflected["valence"],
             parent_id=(trigger_episodes[0]["id"] if trigger_episodes else None),
             provenance="Derived from the listed episodes by the local reflection model",
+            meta={_EXPECTATIONS_WRITTEN_KEY: _expectations_record(
+                reflected["workspace"], written)},
         )
         if not committed or not reflection:
             raise RuntimeError("workspace changed before this reflection could commit")
@@ -1451,12 +1540,16 @@ class RobotContinuity:
         # The workspace's own dates get "(today)", "(3 days ago)"; its day
         # words are not touched here — "updated" is re-stamped by every idle
         # pass, so it does not say when a line was written. A FOCUS or NEXT
-        # EXPECTATION whose day has passed reads as passed even before the
-        # next reflection retires it in the store.
+        # EXPECTATION whose day has passed since it was written reads as
+        # passed even before the next reflection retires it in the store.
         today = _now().astimezone(_LOCAL_TZ)
+        stored_workspace = workspace.get("workspace", "").strip()
         workspace_text = gloss_absolute_dates(
             _retire_passed_expectations(
-                workspace.get("workspace", "").strip(), today.date()),
+                stored_workspace, today.date(),
+                _expectations_written(
+                    self.store.get_meta(_EXPECTATIONS_WRITTEN_KEY),
+                    stored_workspace)),
             today, tz=_LOCAL_TZ)
         return (
             "<j_space>\n"

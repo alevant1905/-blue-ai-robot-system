@@ -188,3 +188,87 @@ def test_next_friday_gives_both_readings():
 ])
 def test_no_arithmetic_unless_the_message_asks_for_it(said):
     assert asked_date_lines(said, TUESDAY) == []
+
+
+# Review of P3-1 (2026-10-06): a bare weekday or "the 28th" asked about as
+# past was read forward. On Tue Oct 6 "how many days since friday?" put "The
+# coming Friday is Friday, October 9, 2026, 3 days from today" in <now>,
+# under "do NOT recompute them"; it was Fri Oct 2, 4 days ago.
+@pytest.mark.parametrize("asked, line", [
+    ("how many days since friday?",
+     "The most recent Friday was Friday, October 2, 2026, 4 days ago."),
+    ("how many days ago was friday?",
+     "The most recent Friday was Friday, October 2, 2026, 4 days ago."),
+    ("friday was how many days ago?",
+     "The most recent Friday was Friday, October 2, 2026, 4 days ago."),
+    ("how many days since alex's party on friday?",
+     "The most recent Friday was Friday, October 2, 2026, 4 days ago."),
+    ("what date was monday?",
+     "The most recent Monday was Monday, October 5, 2026, 1 day ago."),
+    ("how long ago was saturday?",
+     "The most recent Saturday was Saturday, October 3, 2026, 3 days ago."),
+    ("how many days since tuesday?",
+     "Today is Tuesday, October 6, 2026; the Tuesday before was Tuesday, "
+     "September 29, 2026, 7 days (1 week) ago."),
+    ("what day was the 28th?",
+     "The most recent 28th was Monday, September 28, 2026, 8 days (1 week and "
+     "1 day) ago."),
+    ("how many days since the 1st?",
+     "The most recent 1st was Thursday, October 1, 2026, 5 days ago."),
+    ("how many days since christmas?",
+     "Christmas was Thursday, December 25, 2025, 285 days (40 weeks and 5 "
+     "days) ago."),
+    # Asked ahead, still the coming one.
+    ("how many days until friday?",
+     "The coming Friday is Friday, October 9, 2026, 3 days from today."),
+    ("what day does the 28th fall on?",
+     "The next 28th is Wednesday, October 28, 2026, 22 days (3 weeks and 1 day) "
+     "from today."),
+])
+def test_a_day_asked_about_as_past_is_the_one_gone_by(asked, line):
+    assert asked_date_lines(asked, TUESDAY) == [line]
+
+
+def test_each_day_asked_about_takes_its_own_tense():
+    assert asked_date_lines("how many days until friday and since monday?",
+                            TUESDAY) == [
+        "The coming Friday is Friday, October 9, 2026, 3 days from today.",
+        "The most recent Monday was Monday, October 5, 2026, 1 day ago."]
+
+
+# Review of P3-1: the dates a FOCUS or NEXT EXPECTATION looks back on were
+# read as when its event is, and the line was retired the day it was written.
+@pytest.mark.parametrize("text", [
+    "feedback on Mon Oct 5's reading report",
+    "feedback on Mon Oct 5 (yesterday)'s reading report",
+    "Alex will tell me how the DH201 lecture went on Mon Oct 5",
+    "Alex will tell me how the class on Mon Oct 5 went",
+    "the class on Mon Oct 5 was long",
+    "Alex will share feedback from the meeting on Fri Oct 2",
+    "the reading report Alex submitted on Mon Oct 5",
+    "the class he taught on Mon Oct 5",
+])
+def test_a_date_a_line_looks_back_on_is_not_when(text):
+    assert event_dates(text, date(2026, 10, 7)) == []
+
+
+@pytest.mark.parametrize("text, day", [
+    ("Alex will bring the cart to class on Fri Oct 2", date(2026, 10, 2)),
+    ("the exam scheduled on Fri Oct 9", date(2026, 10, 9)),
+    ("the reports will be graded on Fri Oct 9", date(2026, 10, 9)),
+    ("Alex comes back from Toronto on Fri Oct 9", date(2026, 10, 9)),
+])
+def test_a_date_that_says_when_is_still_when(text, day):
+    assert event_dates(text, date(2026, 10, 7)) == [day]
+
+
+def test_a_line_that_looks_ahead_reads_a_yearless_date_forward():
+    written = date(2026, 10, 6)
+    assert dates_named("by Apr 30", written, written_on=written) == [date(2027, 4, 30)]
+    assert dates_named("the defense on Fri Jun 11", written,
+                       written_on=written) == [date(2027, 6, 11)]
+    # A date up to a month before it was written is still this year's.
+    assert dates_named("how the Oct 5 class went", written,
+                       written_on=written) == [date(2026, 10, 5)]
+    # Without a written day: the nearest, as before.
+    assert dates_named("by Apr 30", written) == [date(2026, 4, 30)]
