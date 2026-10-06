@@ -19,6 +19,10 @@ Applied only to finished prompt lines, after every classifier has read the
 raw words, and never to <remembered_days>, <earlier_answers>,
 <last_conversation>, <dated_episode_recall> or the live thread.
 
+The time of a reminder asked for with none is picked here too
+(reminder_pick): left to the model, "can you remind me to bring the
+extension cord" became "tomorrow at 10", a day out, or a question back.
+
 Stdlib only: the memory module, the continuity routes and bluetools all use
 it, and the harness loads it by file path.
 """
@@ -27,7 +31,8 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta, tzinfo
-from typing import List, Optional, Tuple, Union
+from typing import (Any, Iterable, List, Mapping, NamedTuple, Optional,
+                    Sequence, Tuple, Union)
 
 # Fixed English names: strftime's %a/%b follow the process locale.
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
@@ -699,3 +704,209 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
             add(f"{label} is {long_date(day)}, {date_distance(day, today)}.",
                 ("occasion", label))
     return lines
+
+
+# ---------------------------------------------------------------------------
+# A reminder asked for with no time
+# ---------------------------------------------------------------------------
+# Alex's default (2026-10-05): pick a time and say it — half an hour before
+# the class he is talking about, otherwise about an hour from now — and say
+# it can be changed. Left to the model, a reminder with no time got one it
+# invented (planning[3], 2026-09-25: "tomorrow, Saturday September 26 at
+# 10am"), or a question back whose answer came back as "Reminder set…" with
+# no call (12 of 12 in the plan's replays). The time is worked out here and
+# handed to the model as the `when` to use.
+
+# Any hint of when, and any word that could anchor one: then the time is the
+# user's to give and nothing is picked. Deliberately wide: a miss sets "take
+# my meds at nine" for a picked time (review of c41250f), while a false hit
+# only leaves the time to the model, as before. Shared with the forced-call
+# fallback (blue/server/tool_pipeline._reminder_ask).
+REMINDER_TIME_CUE_RE = re.compile(
+    r"\d"
+    # a clock in words: "at nine", "four thirty", "half past", "five o'clock",
+    # "this pm"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|fifteen|twenty|thirty|forty|fifty|half|quarter|o['’]?clock|[ap]\.?m"
+    # a day or a date, misspelt too ("tomorow", "tmr")
+    r"|today|tonight|tonite|2nite|tomm?orr?ow|tmrw?|2morr?ow|2moro|noon|midnight"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|mon|tues?|wed|thu|thurs?|fri|sat|sun|weekend"
+    r"|january|february|march|april|may|june|july|august|september|october"
+    r"|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
+    # a part of the day, a meal, a class, a deadline
+    r"|morning|afternoon|evening|night|overnight|eod|eow|eom|cob|first thing"
+    r"|end of|breakfast|brunch|lunch(?:time)?|dinner(?:time)?|supper|bedtime"
+    r"|class(?:es)?|lecture|seminar|meeting|office hours|semester|term"
+    r"|holidays?|vacation|christmas|thanksgiving|easter"
+    # a word that anchors one: "at lunch", "by Friday", "in March", "on the
+    # way home", "next time", "this pm", "in a few", "after work"
+    r"|at|by|around|till|til|until|before|after|on|in|during|within|from|past"
+    r"|next|this|later|soon|asap|shortly|when|whenever|while|once|every"
+    r"|daily|weekly|monthly|minutes?|mins?|hours?|hrs?|days?|weeks?|months?"
+    r"|years?|a (?:bit|while|moment|sec|second))\b",
+    re.I)
+
+
+class ReminderPick(NamedTuple):
+    """When to set a reminder that was asked for with no time."""
+    at: datetime
+    # The event it is set ahead of ("DH399"), "" for the plain default.
+    event: str = ""
+    starts: Optional[datetime] = None
+
+
+def clock(moment: datetime) -> str:
+    """'9:30 AM' — not strftime's %p, which follows the process locale."""
+    hour = moment.hour % 12 or 12
+    return f"{hour}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
+def default_reminder_time(now: datetime) -> datetime:
+    """About an hour from now, on the nearest :00 or :30: 8:37 gives 9:30.
+    Past 9 PM it is 9 AM the next day; before 7 AM, 9 AM that morning."""
+    later = now + timedelta(hours=1)
+    midnight = later.replace(hour=0, minute=0, second=0, microsecond=0)
+    halves = int((later - midnight).total_seconds() / 1800 + 0.5)
+    at = midnight + timedelta(minutes=30 * halves)
+    if at.date() > now.date() or (at.hour, at.minute) > (21, 0):
+        return datetime.combine(now.date() + timedelta(days=1),
+                                datetime.min.time()).replace(hour=9)
+    if at.hour < 7:
+        return at.replace(hour=9, minute=0)
+    return at
+
+
+# A course code ("DH399", "dh 399", "CS101-A"), the kind of event a word
+# names, and title words too common to tie a message to one event.
+_COURSE_CODE_RE = re.compile(r"\b([A-Za-z]{2,5})[\s-]?(\d{3,4})\b")
+_CLASS_WORD_RE = re.compile(
+    r"\b(?:class(?:es)?|lectures?|labs?|seminars?|tutorials?|course)\b", re.I)
+_MEETING_WORD_RE = re.compile(r"\bmeetings?\b", re.I)
+_PLAIN_TITLE_WORDS = {
+    "lecture", "lectures", "class", "classes", "course", "seminar",
+    "tutorial", "meeting", "meetings", "weekly", "event", "reminder",
+    "introduction", "context", "society", "about", "after", "before",
+    "their", "there", "which", "today", "tomorrow",
+}
+# How long before an event an anchored reminder fires, the soonest it may
+# fire, and how far off an event must be to be anchored to at all.
+_ANCHOR_LEAD = timedelta(minutes=30)
+_ANCHOR_FLOOR = timedelta(minutes=10)
+_ANCHOR_MIN_AHEAD = timedelta(minutes=20)
+
+
+def _course_codes(text: str) -> set:
+    return {f"{letters.upper()}{digits}"
+            for letters, digits in _COURSE_CODE_RE.findall(text or "")}
+
+
+def _event_name(title: str) -> str:
+    """'DH399' for a course, else the title before its ':' or '('."""
+    code = _COURSE_CODE_RE.search(title or "")
+    if code:
+        return f"{code.group(1).upper()}{code.group(2)}"
+    return re.split(r"\s*[:(]", (title or "").strip(), 1)[0].strip() or "your event"
+
+
+def _talked_about(title: str, said: str) -> bool:
+    """Do the user's recent words name this event: its course code, a word of
+    its title, or the kind of thing it is ("class", "the lab", "meeting")?"""
+    if _course_codes(title) & _course_codes(said):
+        return True
+    low = said.lower()
+    for word in set(re.findall(r"[a-z]+", (title or "").lower())):
+        if (len(word) >= 5 and word not in _PLAIN_TITLE_WORDS
+                and re.search(rf"\b{word}\b", low)):
+            return True
+    if _CLASS_WORD_RE.search(said) and (
+            _COURSE_CODE_RE.search(title or "")
+            or _CLASS_WORD_RE.search(title or "")):
+        return True
+    return bool(_MEETING_WORD_RE.search(said)
+                and _MEETING_WORD_RE.search(title or ""))
+
+
+def _for_speaker(occurrence: Mapping[str, Any], speaker: str) -> bool:
+    """Only the speaker's own events: Emmy's dentist is not Alex's class."""
+    who = str(occurrence.get("user_name") or "").strip().lower()
+    names = {(speaker or "Alex").strip().lower()}
+    if "alex" in names:
+        names.add("alex levant")
+    return who in names
+
+
+def reminder_pick(user_texts: Sequence[str], now: datetime,
+                  occurrences: Iterable[Mapping[str, Any]] = (),
+                  speaker: str = "Alex") -> Optional[ReminderPick]:
+    """When to remind, for a reminder asked for with no time.
+
+    `user_texts` are the user's last few messages, the newest last, in their
+    own words (no attachment, no pinned note). None when the newest names a
+    time, or anything that could anchor one. Otherwise half an hour before
+    an event later today that the last three name (never sooner than ten
+    minutes from now, and none under twenty minutes off), else
+    default_reminder_time. `occurrences` are calendar occurrences
+    (blue_tools_enhanced.occurrences_in_window); only the speaker's count.
+    """
+    texts = [t for t in (user_texts or ()) if isinstance(t, str)]
+    if texts and REMINDER_TIME_CUE_RE.search(texts[-1]):
+        return None
+    said = " \n".join(texts[-3:])
+    # Ten minutes from now, rounded up to the next five.
+    floor = (now + _ANCHOR_FLOOR).replace(second=0, microsecond=0)
+    if floor < now + _ANCHOR_FLOOR:
+        floor += timedelta(minutes=1)
+    floor += timedelta(minutes=-floor.minute % 5)
+    events = sorted(
+        (o for o in (occurrences or ()) if isinstance(o.get("start"), datetime)),
+        key=lambda o: o["start"])
+    for occurrence in events:
+        starts = occurrence["start"]
+        if (starts.date() != now.date() or starts - now <= _ANCHOR_MIN_AHEAD
+                or not _for_speaker(occurrence, speaker)):
+            continue
+        title = str(occurrence.get("title") or "")
+        if said and _talked_about(title, said):
+            return ReminderPick(max(starts - _ANCHOR_LEAD, floor),
+                                _event_name(title), starts)
+    return ReminderPick(default_reminder_time(now))
+
+
+def reminder_when(at: datetime, now: datetime) -> str:
+    """The create_reminder `when` for a picked time: 'today at 9:30 AM',
+    'tomorrow at 9:00 AM'."""
+    days = (at.date() - now.date()).days
+    day = {0: "today", 1: "tomorrow"}.get(days) or short_date(at.date(), now.date())
+    return f"{day} at {clock(at)}"
+
+
+def reminder_note(pick: ReminderPick, now: datetime,
+                  speaker: str = "Alex") -> str:
+    """The system-message line that hands the model the picked time.
+
+    It speaks about the speaker and never asks the reply to ("so Alex can
+    change it"): Alex is "you" there.
+    """
+    when = reminder_when(pick.at, now)
+    who = (speaker or "Alex").strip() or "Alex"
+    if pick.event and pick.starts is not None:
+        before = ("half an hour before it" if pick.starts - pick.at == _ANCHOR_LEAD
+                  else "just before it")
+        how = (f"{pick.event} starts at {clock(pick.starts)} today, so use "
+               f"when=\"{when}\" ({before})")
+    elif pick.at.date() == now.date():
+        how = f"Use when=\"{when}\" (about an hour from now)"
+    else:
+        how = f"Use when=\"{when}\" ({long_date(pick.at.date())})"
+    return (f"\nREMINDER TIME: {who} didn't say when. {how}, and say in your "
+            "reply that you picked that time and that it can be changed.\n")
+
+
+def reminder_anchor(user_texts: Sequence[str], now: datetime,
+                    occurrences: Iterable[Mapping[str, Any]] = (),
+                    speaker: str = "Alex") -> str:
+    """The REMINDER TIME note for a reminder asked for with no time, "" when
+    the newest message names one."""
+    pick = reminder_pick(user_texts, now, occurrences, speaker)
+    return reminder_note(pick, now, speaker) if pick else ""

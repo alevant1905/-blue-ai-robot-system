@@ -803,6 +803,52 @@ def _no_record_that_day(question, evidence, *, robot, user_name):
     return ""
 
 
+# A guard's regeneration used to send the draft it rejected as an assistant
+# turn and its note as the user's next message, so the retry read the draft
+# as something the user had seen. On 2026-10-06 (harness class_demo_voice[3],
+# "tell us more about yourself") the identity check rejected a draft ending
+# "It's a bit like being a mirror… That reflection is where the real thinking
+# happens for me", and the retry that shipped opened "That reflection changes
+# based on what Alex and I are working on": a reflection the class never
+# heard of. Earlier retries apologised for drafts nobody saw: "My
+# apologies—that was a glitch" (conversation_log 8596), "My apologies—my
+# previous response was a generic template" (8758). The draft is left out:
+# the note rides inside the user's live turn, framed as a check on a draft
+# that was never sent. The guards' own notes still say "your previous reply",
+# so the frame says what that means.
+_REGEN_FRAME_HEAD = (
+    "[Internal check, not from the user: your first draft of a reply to this "
+    "message was held back, and the user has not seen it. In the note below, "
+    "\"your previous reply\", \"your draft\", \"that reply\" and \"you just "
+    "said\" mean that unsent draft.\n")
+_REGEN_FRAME_TAIL = (
+    "\nNow write the reply the user will see, as your first answer to this "
+    "message: don't apologise for the draft, mention it, or carry on from "
+    "it.]")
+
+
+def _pin_regen_note(messages, note) -> None:
+    """A guard's note, framed as a check on an unsent draft, inside the
+    user's live turn in `messages` (in place). Inside, not after: a second
+    user turn would sit beside a picture's, and _normalize_message_alternation
+    keeps only the newer of two that are not both text."""
+    framed = _REGEN_FRAME_HEAD + (note or "").strip() + _REGEN_FRAME_TAIL
+    for i in range(len(messages) - 1, -1, -1):
+        message = messages[i]
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            messages[i] = {**message, "content": content.rstrip() + "\n\n" + framed}
+            return
+        if isinstance(content, list):
+            messages[i] = {**message,
+                           "content": list(content) + [{"type": "text", "text": framed}]}
+            return
+        break
+    messages.append({"role": "user", "content": framed})
+
+
 def _run_reply_guards(final_content, response, *, messages, robot,
                       last_user_msg, user_messages, user_name,
                       _grounded_reply, templated=False):
@@ -942,10 +988,9 @@ def _run_reply_guards(final_content, response, *, messages, robot,
             _retry_msgs = list(messages)
             if _turn_note:
                 bt._pin_short_turn_note(_retry_msgs, _turn_note)
-            _retry_msgs += [
-                {"role": "assistant", "content": final_content},
-                {"role": "user", "content": note},
-            ]
+            # The rejected draft is not a turn of the conversation: the user
+            # never saw it (_pin_regen_note).
+            _pin_regen_note(_retry_msgs, note)
             # The model's chat template only allows ONE system message,
             # at position 0 (anything else → LM Studio 400).
             if isinstance(_turn_system, str) and _turn_system.strip():

@@ -1613,7 +1613,8 @@ from blue.utils import strip_conversational_filler, strip_pasted_block
 from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
 from blue_relative_days import (asked_date_lines, date_distance, long_date,
-                                short_date, time_until_words)
+                                reminder_note, reminder_pick, short_date,
+                                time_until_words)
 
 # Direct Ohbot-family head control (this branch only — replaces the Ohbot app
 # for the head). The module is defensive: if a library isn't installed or a
@@ -9560,6 +9561,12 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
                 if claimed in ("email_snapshot", "send_gmail", "reply_gmail",
                                "capture_camera") and "email_snapshot" in executed:
                     claimed = None
+                # A reminder claim is forced only when the mail asked for
+                # one: the claim pattern is new (U16), and a reply that
+                # merely says a reminder is set must not create one.
+                if claimed == "create_reminder" and not _user_requested_action(
+                        claimed, f"{subject}\n{body}"):
+                    claimed = None
                 tool_exists = any(
                     (t.get('function', {}) or {}).get('name') == claimed
                     for t in (tools_payload or [])
@@ -10471,6 +10478,23 @@ _ACTION_CLAIM_PATTERNS = {
         r"\b(?:i(?:'ve| have)?\s+(?:created|saved|written)\s+(?:the\s+|a\s+|that\s+)?(?:document|file|note|list)|"
         r"document\s+(?:has been|is|was)\s+(?:created|saved))\b",
         re.IGNORECASE,
+    ),
+    # "Reminder set for today at 11:00 AM", "I've set a reminder for 9" with
+    # nothing called. Asked "when?" first, the answer turn claimed the
+    # reminder with no call 12 times in 12 (2026-09-25 replays), and nothing
+    # here knew a reminder. Only the forms that say it was just done: "I've
+    # set a reminder", and "Reminder set" opening a sentence or after
+    # "Done —". Not one already in the calendar described ("You've got a
+    # reminder set for 9", "your reminder is set for Friday"), a hedge
+    # ("once the reminder is set"), "No reminder set yet" or an offer.
+    "create_reminder": re.compile(
+        r"\bi(?:['’]ve| have)\s+(?:just\s+|already\s+|now\s+|also\s+"
+        r"|gone ahead and\s+)?(?:set|created|added|scheduled|saved|booked)\s+"
+        r"(?:a|the|that|this|you a|your|a quick)\s+reminder\b"
+        r"|(?:^|[.!?:;—–-]\s*|\b(?:done|ok(?:ay)?|got it|sure|great|perfect"
+        r"|all set|alright)\b[,!.]?\s+)(?:\*\*)?reminders?(?:['’]s| is| has been)?"
+        r"\s+(?:now\s+|all\s+)?(?:set|created|scheduled|added|saved|booked)\b",
+        re.IGNORECASE | re.MULTILINE,
     ),
     # Claims to have read/reviewed a specific document. Without this, the
     # model can confidently say "I've re-read Job_Talk_Script7.docx" with
@@ -14272,6 +14296,71 @@ def _pin_short_turn_note(conversation_messages, note) -> None:
         return
 
 
+# The notes _chat_system_message ends the system message on. A note written
+# once the turn's tool is known goes in ahead of them, so the closing note
+# (STYLE, or SPOKEN REPLY) is still the last thing the model reads.
+_TAIL_NOTE_MARKERS = ("\nLANGUAGE:", "\nSTYLE:", "\nHEARD, NOT TYPED",
+                      "\nSPOKEN REPLY:")
+
+
+def _insert_before_tail_notes(system_text: str, note: str) -> str:
+    """`note` ("\\nNAME: …\\n") just ahead of the system message's tail notes,
+    or at its end when it has none."""
+    found = [p for p in (system_text.rfind(m) for m in _TAIL_NOTE_MARKERS)
+             if p >= 0]
+    if not found:
+        return system_text.rstrip() + "\n" + note
+    at = min(found)
+    return system_text[:at] + note + system_text[at:]
+
+
+def _reminder_occurrences(now) -> list:
+    """The calendar from `now` to the end of the day, for a picked reminder
+    time; [] when the calendar can't be read."""
+    if not globals().get("ENHANCED_TOOLS_AVAILABLE", False):
+        return []
+    try:
+        from datetime import datetime
+        from blue_tools_enhanced import occurrences_in_window
+        return occurrences_in_window(
+            now, datetime.combine(now.date(), datetime.max.time()))
+    except Exception as e:
+        log.warning(f"[REMINDER] could not read today's calendar: {e}")
+        return []
+
+
+def _pin_reminder_time(conversation_messages, messages, user_name, now=None):
+    """A forced create_reminder whose request names no time gets one picked
+    in Python, and the model is told which (blue_relative_days.reminder_pick).
+
+    "can you remind me to bring the extension cord", forced and left to the
+    model, was set for "tomorrow, Saturday September 26 at 10am" (2026-09-25)
+    or answered with a question ("when do you want the nudge?", 2026-10-06).
+    With the time in the system message, 6 of 6 replayed calls used it. The
+    note goes ahead of the tail notes, and the turn's system message is kept
+    again with it in, so a guard's regeneration reads the same one. Returns
+    the ReminderPick, which the fallback for a forced call that wrote words
+    also uses, or None when the request names a time."""
+    from datetime import datetime
+    now = now or datetime.now()
+    texts = [_intent_text(_get_text_content(m)) for m in messages
+             if m.get("role") == "user"][-3:]
+    speaker = (user_name or "Alex").strip() or "Alex"
+    # A request that names a time needs no calendar read.
+    if reminder_pick(texts, now) is None:
+        return None
+    pick = reminder_pick(texts, now, _reminder_occurrences(now), speaker)
+    head = conversation_messages[0] if conversation_messages else None
+    if (head and head.get("role") == "system"
+            and isinstance(head.get("content"), str)):
+        conversation_messages[0] = {**head, "content": _insert_before_tail_notes(
+            head["content"], reminder_note(pick, now, speaker))}
+        _LM_TURN.system = conversation_messages[0]["content"]
+    print(f"   [REMINDER] no time given — picked {pick.at:%a %H:%M}"
+          + (f", ahead of {pick.event}" if pick.event else ""))
+    return pick
+
+
 def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str = "Alex", voice: bool = False, robot: str = "blue", language: str = "", focus: Optional[Dict] = None, system_addendum: str = "", on_token=None, heard: bool = False, decide_thinking: bool = False, length_follows_turn: bool = False) -> Dict:
     """Process conversation with tool support. `robot` selects which persona is
     speaking (Blue by default; "hexia" for her chat page). `focus` carries the
@@ -14459,6 +14548,11 @@ def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str
     improved_force_tool = _choice.force_tool
     improved_tool_args = _choice.tool_args
     is_greeting = _choice.is_greeting
+    # A reminder asked for with no time: Python picks the time and the model
+    # is told which (_pin_reminder_time).
+    _reminder_pick = (
+        _pin_reminder_time(conversation_messages, messages, user_name)
+        if improved_force_tool == "create_reminder" else None)
     _thinking_now = _LM_TURN.thinking = _decide_thinking(
         forced_tool=improved_force_tool, greeting=is_greeting)
     _cap_now, _cap_note = _settle_reply_cap(
@@ -14533,7 +14627,7 @@ def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str
         _detect_msg, _identity_kind, conversation_messages, improved_force_tool,
         improved_tool_args, is_greeting, last_user_message, max_iterations,
         on_token, user_name, pending_force_tool, thinking=_thinking_now,
-        reply_cap=_cap_now,
+        reply_cap=_cap_now, reminder_pick=_reminder_pick,
     )
     if _looped is not None:
         # A question about Blue himself is answered without tools.

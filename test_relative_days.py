@@ -11,9 +11,11 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from blue_relative_days import (anchor_relative_days, asked_date_lines,
-                                dates_named, event_dates, gloss_absolute_dates,
-                                time_until_words)
+from blue_relative_days import (ReminderPick, anchor_relative_days,
+                                asked_date_lines, dates_named,
+                                default_reminder_time, event_dates,
+                                gloss_absolute_dates, reminder_anchor,
+                                reminder_pick, time_until_words)
 
 THU_NIGHT = datetime(2026, 9, 24, 21, 13)
 FRI_MORNING = datetime(2026, 9, 25, 8, 37)
@@ -272,3 +274,116 @@ def test_a_line_that_looks_ahead_reads_a_yearless_date_forward():
                        written_on=written) == [date(2026, 10, 5)]
     # Without a written day: the nearest, as before.
     assert dates_named("by Apr 30", written) == [date(2026, 4, 30)]
+
+
+# --------------------------------------------------------------------------
+# A reminder asked for with no time (U16)
+# --------------------------------------------------------------------------
+# planning[3], Fri 2026-09-25 08:37: "can you remind me to bring the extension
+# cord" after two turns about DH399's lab, with CS101-A running and DH399 at
+# 11:30. Left to the model it was set for "tomorrow, Saturday September 26 at
+# 10am".
+
+def _occurrence(hour, minute, title, user_name="Alex", day=25):
+    return {"start": datetime(2026, 9, day, hour, minute), "title": title,
+            "user_name": user_name, "end": None, "recurring": True}
+
+
+FRIDAY = [
+    _occurrence(8, 30, "CS101-A: Canadian Communication in Context (Lecture)"),
+    _occurrence(11, 30, "DH399: AI Agents at Work and in Society (Lecture)"),
+]
+PLANNING = ["what are we covering in dh399?",
+            "any ideas for making the lab more hands-on?",
+            "can you remind me to bring the extension cord"]
+
+
+def test_a_reminder_for_the_class_being_talked_about_is_set_ahead_of_it():
+    note = reminder_anchor(PLANNING, FRI_MORNING, FRIDAY)
+    assert 'when="today at 11:00 AM"' in note
+    assert "DH399 starts at 11:30 AM today" in note
+    assert "half an hour before it" in note
+    assert reminder_pick(PLANNING, FRI_MORNING, FRIDAY) == ReminderPick(
+        datetime(2026, 9, 25, 11, 0), "DH399", datetime(2026, 9, 25, 11, 30))
+
+
+@pytest.mark.parametrize("asked", [
+    "Remind me to test the e-mail reminder in 2 minutes",
+    "remind me at 3pm to call mom",
+    "remind me friday to call mom",
+    "remind me before class",
+    "remind me to take my meds at nine",
+    "remind me to call mom after dinner",
+])
+def test_a_reminder_that_names_a_time_gets_no_pick(asked):
+    assert reminder_anchor(PLANNING[:2] + [asked], FRI_MORNING, FRIDAY) == ""
+    assert reminder_pick([asked], FRI_MORNING) is None
+
+
+def test_with_no_class_talked_about_it_is_about_an_hour_from_now():
+    note = reminder_anchor(["remind me to call the dentist"], FRI_MORNING, FRIDAY)
+    assert 'when="today at 9:30 AM"' in note
+    assert "about an hour from now" in note
+    assert "DH399" not in note
+
+
+def test_late_at_night_it_is_nine_the_next_morning_with_its_date():
+    note = reminder_anchor(["remind me to call the dentist"],
+                           datetime(2026, 9, 25, 21, 30), FRIDAY)
+    assert 'when="tomorrow at 9:00 AM" (Saturday, September 26, 2026)' in note
+
+
+def test_someone_elses_event_is_not_alexs_class():
+    """Emmy's dentist at 11:30 is hers: Alex's reminder about the dentist
+    gets the plain default."""
+    calendar = [_occurrence(11, 30, "Dentist appointment", user_name="Emmy")]
+    texts = ["the dentist is today", "remind me to bring the insurance card"]
+    assert reminder_pick(texts, FRI_MORNING, calendar).event == ""
+    assert reminder_pick(texts, FRI_MORNING, calendar, speaker="Emmy").event == (
+        "Dentist appointment")
+    # "Alex Levant" is Alex.
+    calendar = [_occurrence(11, 30, "Dentist appointment", user_name="Alex Levant")]
+    assert reminder_pick(texts, FRI_MORNING, calendar).event == "Dentist appointment"
+
+
+def test_an_event_too_close_tomorrow_or_unnamed_is_not_anchored():
+    # DH399 starts in 18 minutes: too close to set anything ahead of it.
+    assert reminder_pick(PLANNING, datetime(2026, 9, 25, 11, 12), FRIDAY).event == ""
+    # Tomorrow's class is not "later today".
+    saturday = [_occurrence(11, 30, "DH399: AI Agents (Lecture)", day=26)]
+    assert reminder_pick(PLANNING, FRI_MORNING, saturday).event == ""
+    # Nothing in the last three messages names it.
+    assert reminder_pick(["what's the weather?", "remind me to water the plants"],
+                         FRI_MORNING, FRIDAY).event == ""
+    # Only the last three: a class named four messages back no longer counts.
+    assert reminder_pick(["dh399 again", "ok", "thanks", "remind me to water the plants"],
+                         FRI_MORNING, FRIDAY).event == ""
+
+
+def test_an_anchored_time_is_never_sooner_than_ten_minutes():
+    pick = reminder_pick(PLANNING, datetime(2026, 9, 25, 11, 3), FRIDAY)
+    assert pick.event == "DH399"
+    assert pick.at == datetime(2026, 9, 25, 11, 15)
+    assert "just before it" in reminder_anchor(PLANNING, datetime(2026, 9, 25, 11, 3),
+                                               FRIDAY)
+
+
+@pytest.mark.parametrize("now, picked", [
+    ((8, 37), (25, 9, 30)),        # an hour on, on the nearest half hour
+    ((14, 7), (25, 15, 0)),
+    ((8, 45), (25, 10, 0)),        # half way rounds up
+    ((19, 50), (25, 21, 0)),       # 9 PM itself is still today
+    ((20, 50), (26, 9, 0)),        # later than 9 PM: 9 AM the next day
+    ((23, 30), (26, 9, 0)),
+    ((5, 10), (25, 9, 0)),         # before 7 AM: 9 AM that morning
+])
+def test_the_default_time(now, picked):
+    assert default_reminder_time(datetime(2026, 9, 25, *now)) == datetime(2026, 9, *picked)
+
+
+def test_the_note_never_asks_to_name_alex_in_the_reply():
+    """Alex is "you" in the reply: the note says the time "can be changed",
+    never "so Alex can change it"."""
+    note = reminder_anchor(PLANNING, FRI_MORNING, FRIDAY)
+    assert "that it can be changed" in note
+    assert "Alex can" not in note
