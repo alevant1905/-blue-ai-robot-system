@@ -43,6 +43,8 @@ from blue_identity import (
     known_household_target,
     reply_wording_withheld,
 )
+from blue_relative_days import (anchor_relative_days, dates_named,
+                                event_dates, gloss_absolute_dates, short_date)
 from blue_reply_text import quotable_reply
 
 
@@ -362,6 +364,18 @@ def _age_text(value: str) -> str:
     return f"{days} days ago ({local_then:%A})" if days < 7 else f"{days} days ago"
 
 
+def _dated(text: str, said_at: Any) -> str:
+    """`text`, said at `said_at`, with its day words written out as the dates
+    they meant — for a prompt read now. A line from today is unchanged.
+
+    Only for the finished line: every classifier reads the raw words first.
+    Rewritten before them, yesterday's "how are you today?" stops reading as
+    a check-in and its answer is quoted again.
+    """
+    return anchor_relative_days(text, _parse_time(said_at), _now(),
+                                tz=_LOCAL_TZ)
+
+
 def _salience_for_exchange(user_text: str, tools: List[Dict[str, Any]]) -> float:
     words = set(re.findall(r"[a-z]+", (user_text or "").lower()))
     score = 0.42
@@ -512,6 +526,89 @@ def _cap_duet_belief_confidence(workspace: str, current_workspace: str) -> str:
         capped.append(belief)
     lines["WORKING BELIEFS"] = "WORKING BELIEFS: " + "; ".join(capped)
     return "\n".join(lines[label] for label in _WS_LABELS)
+
+
+# A belief, a sentence: what a reflection pass may write or carry forward.
+_WS_SEGMENT_SPLIT = re.compile(r"(;\s*|(?<=[.!?])\s+)")
+
+
+def _dated_workspace(workspace: str, current_workspace: str,
+                     now: datetime) -> str:
+    """Write the day words in what this pass wrote as dates, for storage.
+
+    The workspace is read on later days: "FOCUS: Anticipating Alex's
+    explanation of my own workings tomorrow in DH399", written Thursday
+    night, was still "tomorrow" on Friday and on every turn after, and the
+    replies placed DH399 "tomorrow" on its own day (2026-09-25). Only a
+    belief or sentence that is new in this pass is dated, at `now`: one
+    carried forward unchanged was written on some earlier day, and dating
+    its "tomorrow" at today would be a wrong date instead of a vague word.
+    """
+    new_lines = _workspace_lines(workspace)
+    if not new_lines:
+        return workspace
+    current = _workspace_lines(current_workspace)
+    out = []
+    for label in _WS_LABELS:
+        line = new_lines.get(label)
+        if not line:
+            continue
+        old = {
+            _flat_words(piece)
+            for piece in _WS_SEGMENT_SPLIT.split(
+                current.get(label, "").split(":", 1)[-1])
+        }
+        pieces = _WS_SEGMENT_SPLIT.split(line.split(":", 1)[1].strip())
+        out.append(f"{label}: " + "".join(
+            piece if index % 2 or _flat_words(piece) in old
+            else anchor_relative_days(piece, now, now, gloss=False, force=True,
+                                      tz=_LOCAL_TZ)
+            for index, piece in enumerate(pieces)))
+    return "\n".join(out)
+
+
+# A FOCUS or NEXT EXPECTATION about a dated event outlived the event: the
+# idle passes merge an unchanged line forward, so "awaiting the Fri Sep 25
+# class" could still be the focus a week later. FOCUS can also look back
+# ("reflecting on Friday's report"), so it is retired only when it looks
+# ahead; NEXT EXPECTATION always does.
+_LOOKS_AHEAD_RE = re.compile(
+    r"\b(?:anticipat\w*|await\w*|expect\w*|prepar\w*|upcoming|coming up|"
+    r"ahead of|looking forward|getting ready|will|going to|"
+    r"plan(?:s|ning)? (?:for|to))\b",
+    re.I,
+)
+
+
+def _retire_passed_expectations(workspace: str, today: date) -> str:
+    """Replace a FOCUS or NEXT EXPECTATION line whose dated event has passed:
+    it says when the event is ("on Fri Sep 25", "by Oct 9"), and every date
+    it names is before `today`. "Feedback on the Fri Oct 2 report" only
+    names a day; undated lines are left alone."""
+    lines = _workspace_lines(workspace)
+    changed = False
+    for label in ("FOCUS", "NEXT EXPECTATION"):
+        line = lines.get(label)
+        if not line:
+            continue
+        body = line.split(":", 1)[1]
+        events = event_dates(body, today)
+        if not events or max(dates_named(body, today)) >= today:
+            continue
+        if label == "FOCUS" and not _LOOKS_AHEAD_RE.search(body):
+            continue
+        when = short_date(max(events), today)
+        lines[label] = (
+            f"FOCUS: what I was anticipating for {when} has passed; my focus "
+            "comes from the next conversation."
+            if label == "FOCUS" else
+            f"NEXT EXPECTATION: what I expected for {when} has passed; the "
+            "next real exchange will give this thread something concrete to "
+            "revise.")
+        changed = True
+    if not changed:
+        return workspace
+    return "\n".join(lines[label] for label in _WS_LABELS if label in lines)
 
 
 _IDENTITY_ARCHITECTURE_DRIFT_RE = re.compile(
@@ -855,6 +952,14 @@ class RobotContinuity:
     def _episode_for_prompt(self, episode: Dict[str, Any]) -> Dict[str, Any]:
         details = episode.get("details") or {}
         summary, unreliable_reason = self._episode_context_summary(episode)
+        said_at = _parse_time(episode.get("occurred_at"))
+
+        def dated(text: str) -> str:
+            # The reflection writes what it reads into a workspace read on
+            # later days: its inputs carry dates, never "tomorrow".
+            return anchor_relative_days(text, said_at, _now(), gloss=False,
+                                        force=True, tz=_LOCAL_TZ)
+
         compact_details: Dict[str, Any] = {}
         for key in (
             "user_text", "reply", "tool", "args", "result", "success",
@@ -865,13 +970,17 @@ class RobotContinuity:
                 if key == "reply" and unreliable_reason:
                     continue
                 value = details[key]
-                compact_details[key] = _clip(value, 1000) if isinstance(value, str) else value
+                if isinstance(value, str):
+                    value = _clip(value, 1000)
+                    if key in ("user_text", "reply"):
+                        value = dated(value)
+                compact_details[key] = value
         return {
             "id": episode.get("id"),
             "when": episode.get("occurred_at"),
             "kind": episode.get("kind"),
             "source": episode.get("source"),
-            "summary": _clip(summary, 900),
+            "summary": dated(_clip(summary, 900)),
             "details": compact_details,
             "salience": episode.get("salience"),
         }
@@ -1037,7 +1146,10 @@ class RobotContinuity:
             "valence: number from -1.0 to 1.0\n"
             "drive_deltas: object containing curiosity, uncertainty, connection, commitment, "
             "energy; each number must be between -0.15 and 0.15\n"
-            "No markdown and no keys beyond those six."
+            "No markdown and no keys beyond those six.\n\n"
+            "The workspace is read on later days: write days as dates ('Fri Sep 25'), "
+            "never 'today', 'tomorrow', 'tonight' or 'yesterday'. now_local is the "
+            "current local day and time."
         )
 
     def _process_reflection_job(self, job: Dict[str, Any]) -> None:
@@ -1060,9 +1172,11 @@ class RobotContinuity:
                 0.0,
                 (datetime.now(timezone.utc) - elapsed).total_seconds() / 3600.0,
             )
+        now_local = _now().astimezone(_LOCAL_TZ)
         payload = {
             "trigger": job.get("trigger"),
             "instruction": job.get("prompt_text") or "Integrate the triggering episodes honestly.",
+            "now_local": now_local.strftime("%A %Y-%m-%d %I:%M %p"),
             "elapsed_hours_since_workspace_revision": round(elapsed_hours, 2),
             "current_workspace": workspace.get("workspace"),
             "bounded_drives": drives,
@@ -1080,6 +1194,16 @@ class RobotContinuity:
         if job.get("trigger") == "duet":
             reflected["workspace"] = _cap_duet_belief_confidence(
                 reflected["workspace"], workspace.get("workspace") or "")
+        # Dates, never day words, in what is stored; and a FOCUS or NEXT
+        # EXPECTATION whose day has gone by is retired here, at the source.
+        # After the parse, so the invariants above saw the model's own words.
+        reflected["workspace"] = _clip_workspace(_retire_passed_expectations(
+            _dated_workspace(reflected["workspace"],
+                             workspace.get("workspace") or "", now_local),
+            now_local.date()))
+        reflected["episode_summary"] = anchor_relative_days(
+            reflected["episode_summary"], now_local, now_local, gloss=False,
+            force=True, tz=_LOCAL_TZ)
         committed, new_workspace, new_drives, reflection = self.store.commit_reflection(
             job_id=job["id"],
             workspace_content=reflected["workspace"],
@@ -1313,7 +1437,8 @@ class RobotContinuity:
                 summary = f"{asked} — you answered."
             episode_lines.append(
                 f"- [{_age_text(item['occurred_at'])}; {item['kind']}; "
-                f"salience {item['salience']:.2f}] {summary}"
+                f"salience {item['salience']:.2f}] "
+                f"{_dated(summary, item['occurred_at'])}"
             )
         visual_people = ""
         if getattr(bt, "VISUAL_MEMORY_AVAILABLE", False):
@@ -1323,6 +1448,16 @@ class RobotContinuity:
             except Exception as exc:
                 bt.log.warning(
                     f"[JSPACE {self.robot}] visual profile context failed: {exc}")
+        # The workspace's own dates get "(today)", "(3 days ago)"; its day
+        # words are not touched here — "updated" is re-stamped by every idle
+        # pass, so it does not say when a line was written. A FOCUS or NEXT
+        # EXPECTATION whose day has passed reads as passed even before the
+        # next reflection retires it in the store.
+        today = _now().astimezone(_LOCAL_TZ)
+        workspace_text = gloss_absolute_dates(
+            _retire_passed_expectations(
+                workspace.get("workspace", "").strip(), today.date()),
+            today, tz=_LOCAL_TZ)
         return (
             "<j_space>\n"
             "This is YOUR inner continuity state — the thread of you that persists "
@@ -1357,7 +1492,7 @@ class RobotContinuity:
             "your episodes and workspace are what ACTUALLY happened to you, and "
             "they are interesting enough to speak from truthfully.\n\n"
             f"CURRENT WORKSPACE (revised {_age_text(workspace.get('updated'))}):\n"
-            f"{workspace.get('workspace', '').strip()}\n\n"
+            f"{workspace_text}\n\n"
             "BOUNDED ATTENTIONAL STATE:\n" + "\n".join(drive_lines) + "\n\n"
             + ((visual_people + "\n\n") if visual_people else "")
             + "RECENT ACTIVE EPISODES:\n"
@@ -1699,8 +1834,10 @@ class RobotContinuity:
                 reply_part = " — you answered (same answer as a later line)."
             else:
                 reply_part = (" You replied (already said — don't re-say "
-                              f"it): {quotes[id(episode)]}")
-            said = pasted or f"{partner} said: {_clip(heard, 260)}"
+                              "it): " + _dated(quotes[id(episode)],
+                                               episode.get("occurred_at")))
+            said = pasted or (f"{partner} said: "
+                              + _dated(_clip(heard, 260), episode.get("occurred_at")))
             lines.append(
                 f"- [{stamp}; {_age_text(episode.get('occurred_at'))}; {kind} with "
                 f"{partner}] {said}{reply_part}"
@@ -1716,8 +1853,8 @@ class RobotContinuity:
             "relationships, callbacks, and continuity; do not announce that you are "
             "reading a log and do not recite the list. A prior reply records what was "
             "said then, not necessarily what is true now: current identity, household "
-            "facts, corrections, and tool results outrank old wording. Relative words "
-            "inside an old line (today, tomorrow, now) belong to that line's timestamp. "
+            "facts, corrections, and tool results outrank old wording. Day words in "
+            "these lines are already written out as dates. "
             "Quoted replies are things you already said — don't re-say them.\n"
             + "\n".join(lines)
             + "\n</conversation_memory>"

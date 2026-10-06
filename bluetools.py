@@ -1612,6 +1612,8 @@ from blue.tool_selector.detectors.gmail import asks_to_send_mail
 from blue.utils import strip_conversational_filler, strip_pasted_block
 from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
+from blue_relative_days import (asked_date_lines, date_distance, long_date,
+                                short_date, time_until_words)
 
 # Direct Ohbot-family head control (this branch only — replaces the Ohbot app
 # for the head). The module is defensive: if a library isn't installed or a
@@ -12087,7 +12089,7 @@ def _mentioned_date_intervals(text: str, today=None) -> List[str]:
     (live 2026-08-13). Same lesson as the syllabus grounding: resolve the
     date in Python and hand over the answer.
     """
-    from datetime import date, timedelta
+    from datetime import date
     if not text:
         return []
     if today is None:
@@ -12111,20 +12113,7 @@ def _mentioned_date_intervals(text: str, today=None) -> List[str]:
         if target in seen:
             continue
         seen.add(target)
-        days = (target - today).days
-        pretty = f"{target.strftime('%A, %B')} {target.day}, {target.year}"
-        if days == 0:
-            lines.append(f"{pretty} is TODAY.")
-            continue
-        weeks, spare = divmod(abs(days), 7)
-        span = f"{abs(days)} day{'s' if abs(days) != 1 else ''}"
-        if weeks:
-            span += (f" ({weeks} week{'s' if weeks != 1 else ''}"
-                     + (f" and {spare} day{'s' if spare != 1 else ''}"
-                        if spare else "") + ")")
-        lines.append(
-            f"{pretty} is {span} "
-            + ("from today" if days > 0 else "ago") + ".")
+        lines.append(f"{long_date(target)} is {date_distance(target, today)}.")
         if len(lines) >= 6:
             break
     return lines
@@ -12140,7 +12129,19 @@ def _build_now_block(user_text: str = "") -> str:
 
     `user_text` (this turn's message) additionally gets any calendar date it
     names resolved to a distance in days/weeks, because the model gets that
-    arithmetic wrong on its own.
+    arithmetic wrong on its own; and when it asks for day arithmetic ("how
+    many days until Friday?", "what day is the 28th?", "how long until
+    Halloween?"), the days it names are worked out too
+    (blue_relative_days.asked_date_lines).
+
+    The resolutions are for the NEW message only. "Resolve any relative time
+    phrase in chat history against THIS date" said the opposite of what is
+    true: a "tomorrow" said yesterday means today. With that sentence, asked
+    "anything happening tomorrow?" on a Friday, the earlier model put
+    Thursday night's "I'll explain how you work tomorrow" on Saturday (2 of
+    5); with the day words in old lines written out as dates and this
+    sentence, 0 of 13 (2026-09-25 replays). qwen3.8-27b got that probe right
+    either way (0 of 2 before, 0 of 3 after, 2026-10-06).
     """
     from datetime import datetime, timedelta
     now = datetime.now()
@@ -12148,7 +12149,8 @@ def _build_now_block(user_text: str = "") -> str:
     today_d = now.date()
     date_str = f"{today_d.strftime('%A, %B')} {today_d.day}, {today_d.year}"
     time_str = now.strftime("%I:%M %p").lstrip("0")
-    intervals = _mentioned_date_intervals(user_text, today_d)
+    intervals = (_mentioned_date_intervals(user_text, today_d)
+                 + asked_date_lines(user_text, today_d))
     interval_section = ""
     if intervals:
         interval_section = (
@@ -12163,14 +12165,17 @@ def _build_now_block(user_text: str = "") -> str:
         f"When the user says \"today\" they mean {today_d.isoformat()}, "
         f"\"tomorrow\" means {(today_d + timedelta(days=1)).isoformat()}, "
         f"\"yesterday\" was {(today_d - timedelta(days=1)).isoformat()}. "
-        "Resolve any relative time phrase in chat history against THIS date, "
-        "not the date the message was originally said.\n"
+        "Those resolutions are for the user's NEW message only. A relative "
+        "word in anything said or written earlier (chat history, memories, "
+        "your workspace) counts from when it was said: \"tomorrow\" said "
+        "yesterday means today.\n"
         + interval_section +
         "</now>"
     )
 
 
-def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
+def _build_upcoming_schedule_block(hours_ahead: int = 168,
+                                   now: Optional[datetime] = None) -> str:
     """List unfinished reminders due in the next `hours_ahead` hours.
 
     Injected on every turn so Blue can answer "what's on my schedule?" /
@@ -12180,14 +12185,16 @@ def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
     "tomorrow" (a meeting tomorrow afternoon is >24h away if asked at noon),
     which made Blue wrongly report a clear day. If the enhanced reminders
     module isn't loaded or the DB read fails, return an empty string — silent
-    degradation, never break the system prompt.
+    degradation, never break the system prompt. `now` (naive local) is the
+    clock, for tests.
     """
     if not globals().get("ENHANCED_TOOLS_AVAILABLE", False):
         return ""
     try:
         from datetime import datetime, timedelta
         from blue_tools_enhanced import occurrences_in_window
-        now = datetime.now()
+        if now is None:
+            now = datetime.now()
         cutoff = now + timedelta(hours=hours_ahead)
         # occurrences_in_window expands recurring events and carries end
         # times, so a standing class shows up with its full time range.
@@ -12209,26 +12216,26 @@ def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
     lines = []
     for o in occs:
         when = o["start"]
-        delta = when - now
-        mins = int(delta.total_seconds() // 60)
-        if mins < 60:
-            rel = f"in {mins} min" if mins > 0 else "now"
-        elif mins < 60 * 24:
-            hrs = mins / 60
-            rel = f"in {hrs:.1f} hrs"
-        else:
-            rel = f"in {mins // (60*24)}d {(mins % (60*24)) // 60}h"
+        # Plain words, never "(in 1d 1h)": with "tomorrow at 10:00 AM-12:50
+        # PM (in 1d 1h)" in the prompt at 8:23, Blue twice said DH201 was
+        # "coming up in about an hour and a half" (2026-10-06 harness,
+        # corrections_flow). Replayed, that turn stated a wrong distance in
+        # 1 of 2 samples; as "about a day from now (26 hours)", 0 of 3
+        # (time_until_words). Tomorrow carries its date, so "tomorrow" in
+        # this block can't be read against another day.
+        rel = time_until_words(when, now)
         day_label = (
             "today" if when.date() == today_d
-            else "tomorrow" if when.date() == today_d + timedelta(days=1)
-            else when.strftime("%a %b ") + str(when.day)
+            else f"tomorrow ({short_date(when.date(), today_d)})"
+            if when.date() == today_d + timedelta(days=1)
+            else short_date(when.date(), today_d)
         )
         clock = when.strftime("%I:%M %p").lstrip("0")
         if o["end"]:
             clock += "-" + o["end"].strftime("%I:%M %p").lstrip("0")
         tag = " (weekly)" if o["recurring"] else ""
         lines.append(
-            f"- {day_label} at {clock} ({rel}) — {o['user_name']}: "
+            f"- {day_label} at {clock}, {rel} — {o['user_name']}: "
             f"{o['title']}{tag}"
         )
 

@@ -51,6 +51,7 @@ from blue_identity import (
     is_wording_only_reply,
     reply_wording_withheld,
 )
+from blue_relative_days import anchor_relative_days
 from blue_reply_text import (
     cut_self_talk, is_runaway_text, quotable_reply, reads_as_deliberation,
     written_tool_calls,
@@ -2204,7 +2205,11 @@ class EnhancedMemorySystem:
                     # The exchange stays, so the thread reads on; the words
                     # of a self-introduction or a check-in answer do not.
                     stub = "(answered)"
-                content = stub or (r["content"] or "")[:240]
+                # Yesterday's "tomorrow" is written out as the date it meant
+                # (blue_relative_days); the thread filter above still
+                # compared the raw words.
+                content = stub or anchor_relative_days(
+                    (r["content"] or "")[:240], r.get("ts"), now)
                 age = self._humanize_age(r.get("ts"), now)
                 prefix = f"[{age}] " if age else ""
                 history_lines.append(f"{prefix}{role}: {content}")
@@ -3722,7 +3727,8 @@ class EnhancedMemorySystem:
                         continue
                     if len(content) < 4 or content.startswith(("{", "[", "```")):
                         continue
-                    snippets.append(f"{speaker}: {content[:120]}")
+                    snippets.append(f"{speaker}: "
+                                    + anchor_relative_days(content[:120], day, _now()))
                 if snippets:
                     lines.append(
                         f"- {self._friendly_day_label(day)}: "
@@ -3749,10 +3755,9 @@ class EnhancedMemorySystem:
             "all away or inventing specifics. Don't recite them verbatim or "
             "list them back unprompted.\n"
             "The date on each line is when you TALKED about it, which is not "
-            "necessarily when the thing itself happened. A recap saying an "
-            "event is \"tomorrow\" or \"upcoming\" means tomorrow relative to "
-            "THAT date — work out from the labels whether it has since "
-            "passed:\n"
+            "necessarily when the thing itself happened. Day words are already "
+            "written as dates; other relative phrases (\"next week\", "
+            "\"upcoming\") count from that line's date:\n"
             + "\n".join(lines) +
             "\n</earlier_sessions>"
         )
