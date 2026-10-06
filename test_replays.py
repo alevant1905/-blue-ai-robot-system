@@ -188,3 +188,21 @@ def test_the_note_rides_inside_a_turn_with_a_picture():
     assert content[:2] == picture
     assert "You stated a wrong age." in content[2]["text"]
     assert len(picture) == 2, "the caller's turn was changed in place"
+
+
+def test_the_frame_names_every_way_a_guard_note_says_the_draft():
+    """The guards' notes say "your last reply" ("…your last reply acknowledged
+    a correction…") and "You just told the user…" too. With the draft gone,
+    "your last reply" could be read as the reply before it, which the user
+    did see (review of c21427e)."""
+    messages = [{"role": "user", "content": "it's Tuesday, not Monday"}]
+
+    turn_completion._pin_regen_note(
+        messages, "[Nobody corrected you — your last reply acknowledged a "
+                  "correction that was never made.]")
+
+    live = messages[0]["content"]
+    for said in ('"your previous reply"', '"your last reply"', '"your draft"',
+                 '"that reply"', '"you just said"', '"you just told the user"'):
+        assert said in live
+    assert "mean that unsent draft, not anything the user saw" in live

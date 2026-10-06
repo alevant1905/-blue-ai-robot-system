@@ -14,8 +14,9 @@ import pytest
 from blue_relative_days import (ReminderPick, anchor_relative_days,
                                 asked_date_lines, dates_named,
                                 default_reminder_time, event_dates,
-                                gloss_absolute_dates, reminder_anchor,
-                                reminder_pick, time_until_words)
+                                gloss_absolute_dates, names_reminder_time,
+                                reminder_anchor, reminder_pick,
+                                time_until_words)
 
 THU_NIGHT = datetime(2026, 9, 24, 21, 13)
 FRI_MORNING = datetime(2026, 9, 25, 8, 37)
@@ -387,3 +388,104 @@ def test_the_note_never_asks_to_name_alex_in_the_reply():
     note = reminder_anchor(PLANNING, FRI_MORNING, FRIDAY)
     assert "that it can be changed" in note
     assert "Alex can" not in note
+
+
+# Review of c21427e. The live calendar's Fridays: CS101-A at 8:30, DH399 at
+# 11:30. At 7:45, after two turns about DH399's lab, the note said "CS101
+# starts at 8:30 AM today, so use when="today at 8:00 AM"": "lab" fit the
+# first class of the day before "dh399" was looked for in the second.
+FRI_EARLY = datetime(2026, 9, 25, 7, 45)
+
+
+def test_the_class_named_by_its_code_wins_over_an_earlier_class():
+    pick = reminder_pick(PLANNING, FRI_EARLY, FRIDAY)
+    assert pick == ReminderPick(datetime(2026, 9, 25, 11, 0), "DH399",
+                                datetime(2026, 9, 25, 11, 30))
+    note = reminder_anchor(PLANNING, FRI_EARLY, FRIDAY)
+    assert 'DH399 starts at 11:30 AM today, so use when="today at 11:00 AM"' in note
+    assert "CS101" not in note
+    # The same at every minute the earlier class used to win (7:30 to 8:09).
+    for minute in (30, 50, 59):
+        assert reminder_pick(PLANNING, datetime(2026, 9, 25, 7, minute),
+                             FRIDAY).event == "DH399"
+    assert reminder_pick(PLANNING, datetime(2026, 9, 25, 8, 9), FRIDAY).event == "DH399"
+    # A word of its title names it as well as its code.
+    texts = ["the canadian communication reading is long",
+             "any ideas for the lab?", "remind me to bring the extension cord"]
+    assert reminder_pick(texts, FRI_EARLY, FRIDAY).event == "CS101"
+
+
+def test_a_class_named_only_by_kind():
+    texts = ["any ideas for making the lab more hands-on?",
+             "remind me to bring the extension cord"]
+    # One class still ahead: that one.
+    assert reminder_pick(texts, datetime(2026, 9, 25, 9, 0), FRIDAY).event == "DH399"
+    # Two ahead: the first of them. A reminder before the first class is
+    # never too late for the second; an hour from now (9:00) would be.
+    assert reminder_pick(texts, FRI_EARLY, FRIDAY) == ReminderPick(
+        datetime(2026, 9, 25, 8, 0), "CS101", datetime(2026, 9, 25, 8, 30))
+    # A course named that none of today's is: "the lab" is that course's, so
+    # no class of today's is anchored to.
+    texts = ["what's on in cmds4740 next week?"] + texts
+    assert reminder_pick(texts[-3:], FRI_EARLY, FRIDAY) == ReminderPick(
+        datetime(2026, 9, 25, 9, 0))
+
+
+@pytest.mark.parametrize("asked", [
+    "remind me to bring the extension cord to class",
+    "remind me to bring the extension cord for DH399",
+    "remind me to bring the extension cord for dh399",
+    "can you remind me to bring the extension cord for the lecture",
+])
+def test_a_request_that_names_the_class_gets_its_time(asked):
+    """The class is no time: "to class" and "for DH399" (its digits) counted
+    as one, so nothing was picked and the model invented a time again."""
+    assert not names_reminder_time(asked)
+    friday_nine = datetime(2026, 9, 25, 9, 0)
+    assert reminder_pick(["what's the weather?", asked], friday_nine,
+                         FRIDAY) == ReminderPick(datetime(2026, 9, 25, 11, 0), "DH399",
+                                                 datetime(2026, 9, 25, 11, 30))
+    note = reminder_anchor([asked], friday_nine, FRIDAY)
+    assert 'DH399 starts at 11:30 AM today, so use when="today at 11:00 AM"' in note
+
+
+@pytest.mark.parametrize("asked", [
+    "remind me to bring the extension cord to class",
+    "remind me to bring the extension cord for DH399",
+])
+def test_a_named_class_that_is_not_today_leaves_the_time_to_the_user(asked):
+    """Not an hour from now: that set "bring the cord to class" for 3:15 PM
+    on a day with no class (review of c41250f)."""
+    saturday = datetime(2026, 9, 26, 9, 0)
+    assert reminder_pick([asked], saturday, FRIDAY) is None
+    assert reminder_anchor([asked], saturday, FRIDAY) == ""
+    # A class not named in this message does not hold the time back.
+    assert reminder_pick(["what about the lab?", "remind me to bring the cord"],
+                         saturday, FRIDAY) == ReminderPick(datetime(2026, 9, 26, 10, 0))
+
+
+@pytest.mark.parametrize("text, named", [
+    ("remind me before class", True),
+    ("remind me to call the dentist at 1030", True),
+    ("remind me fri 0930 to call the dentist", True),
+    ("remind me to call mom 1030", True),
+    ("remind me to email CS101-A about the room", False),
+    ("remind me to print the DH 399 handout", False),
+    ("remind me to book room 2-138", True),
+])
+def test_what_names_a_reminder_time(text, named):
+    assert names_reminder_time(text) is named
+
+
+@pytest.mark.parametrize("now, said", [
+    ((0, 30), 'when="today at 9:00 AM" (this morning, in about 9 hours)'),
+    ((5, 10), 'when="today at 9:00 AM" (this morning, in about 4 hours)'),
+    ((8, 37), 'when="today at 9:30 AM" (about an hour from now)'),
+    ((14, 7), 'when="today at 3:00 PM" (about an hour from now)'),
+])
+def test_the_note_says_how_far_off_the_default_is(now, said):
+    """Before 7 AM the default is 9 AM, and the note said "(about an hour
+    from now)" at 0:30, eight and a half hours off (review of c21427e)."""
+    note = reminder_anchor(["remind me to call the dentist"],
+                           datetime(2026, 9, 25, *now), FRIDAY)
+    assert said in note

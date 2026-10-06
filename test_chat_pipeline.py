@@ -156,6 +156,12 @@ def chat(monkeypatch):
         monkeypatch.setattr(bt.blue_proactive, "drain_for_response",
                             lambda *a, **k: proactive["alerts"])
 
+    # A forced create_reminder with no time reads today's calendar to pick one
+    # (_pin_reminder_time): the live one, through data/enhanced.db, with the
+    # real clock, unless the test gives its own (review of c21427e).
+    monkeypatch.setattr(bt, "_reminder_occurrences", lambda now: [],
+                        raising=False)
+
     # 4) HARDWARE. No head should twitch during a test run.
     monkeypatch.setattr(bt.blue_head, "get_head",
                         lambda *a, **k: types.SimpleNamespace(

@@ -27,6 +27,7 @@ import pytest
 
 import bluetools as bt
 from blue.server import tool_pipeline
+from blue.tool_selector.detectors.calendar import asks_for_reminder
 from blue_relative_days import ReminderPick
 from blue_tools_enhanced import parse_when
 from test_chat_pipeline import chat, reply_of  # noqa: F401  (fixture)
@@ -190,14 +191,14 @@ class _FixedClock(_dt.datetime):
         return cls(2026, 10, 5, 14, 7, 30)
 
 
-def _calendar(executed):
+def _calendar(executed, now=FIXED_NOW):
     """execute_tool that answers create_reminder the way CalendarManager
     does — the time parsed from `when` — without touching the calendar."""
     def execute_tool(name, args=None, *rest, **kwargs):
         executed.append({"tool": name, "args": args})
         if name != "create_reminder":
             return f"[stubbed {name}]"
-        at = parse_when(args["when"], now=FIXED_NOW)
+        at = parse_when(args["when"], now=now)
         return json.dumps({"success": True, "reminder_id": 7,
                            "when": at.isoformat(timespec="minutes")})
     return execute_tool
@@ -219,6 +220,20 @@ def clock(monkeypatch):
                         functools.partial(bt._pin_reminder_time, now=FIXED_NOW))
     monkeypatch.setattr(bt, "_reminder_occurrences", lambda now: list(calendar))
     return types.SimpleNamespace(calendar=calendar)
+
+
+def _clock_at(monkeypatch, moment, calendar=()):
+    """The clock fixture's stubs at another moment."""
+    class Clock(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(moment.year, moment.month, moment.day, moment.hour,
+                       moment.minute, moment.second)
+
+    monkeypatch.setattr(tool_pipeline, "datetime", Clock)
+    monkeypatch.setattr(bt, "_pin_reminder_time",
+                        functools.partial(bt._pin_reminder_time, now=moment))
+    monkeypatch.setattr(bt, "_reminder_occurrences", lambda now: list(calendar))
 
 
 # --------------------------------------------------------------------------
@@ -252,6 +267,11 @@ def test_a_reminder_with_nothing_to_remind_gets_one_question(chat):
     assert chat.executed == [], "a reminder was created with no title"
     assert "</think>" not in reply
     assert _assistant_rows(chat.saved) == [reply]
+    # Nothing to remind about: no time is picked for it, which would only
+    # invite a made-up title (review of c21427e).
+    system = next(m["content"] for m in chat.model.main[0]["messages"]
+                  if m["role"] == "system")
+    assert "REMINDER TIME:" not in system
 
 
 def test_a_reminder_with_a_time_gets_one_retry_where_words_are_allowed(chat):
@@ -427,6 +447,73 @@ def test_a_regeneration_on_a_reminder_turn_reads_the_note_too(chat, monkeypatch,
     assert reply == "Set for 3:00 PM today — I picked that, so it can be changed."
 
 
+# The live calendar's Fridays (read only, review of c21427e).
+FRI_OCT_9 = [
+    {"start": _dt.datetime(2026, 10, 9, 8, 30), "end": _dt.datetime(2026, 10, 9, 10, 20),
+     "title": "CS101-A: Canadian Communication in Context (Lecture)",
+     "user_name": "Alex", "recurring": True},
+    {"start": _dt.datetime(2026, 10, 9, 11, 30), "end": _dt.datetime(2026, 10, 9, 14, 20),
+     "title": "DH399: AI Agents at Work and in Society (Lecture)",
+     "user_name": "Alex", "recurring": True},
+]
+FRI_NINE = _dt.datetime(2026, 10, 9, 9, 0)
+CORD_SET_BY_FALLBACK = (
+    "Done — I'll remind you at 11:00 AM today (Friday, October 9), half an "
+    "hour before DH399, to bring the extension cord {}; say if you'd like a "
+    "different time.")
+
+
+@pytest.mark.parametrize("asked, tail", [
+    ("remind me to bring the extension cord to class", "to class"),
+    ("remind me to bring the extension cord for DH399", "for DH399"),
+])
+def test_a_request_that_names_the_class_is_told_its_time(chat, monkeypatch, asked, tail):
+    """"to class" and "for DH399" (its digits) read as a time named, so no
+    time was picked and the forced call was left to invent one, as on 09-25
+    ("tomorrow, Saturday September 26 at 10am"). Review of c21427e."""
+    _clock_at(monkeypatch, FRI_NINE, FRI_OCT_9)
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed, now=FRI_NINE))
+    chat.model.queue(tool_call("create_reminder", user_name="Alex",
+                               title="Bring the extension cord",
+                               when="today at 11:00 AM"),
+                     "Set for 11:00 AM, half an hour before DH399.")
+
+    chat.ask(asked)
+
+    assert ('REMINDER TIME: Alex didn\'t say when. DH399 starts at 11:30 AM '
+            'today, so use when="today at 11:00 AM" (half an hour before it)'
+            ) in _system_of(chat.model.main[0])
+
+    # The fallback, for a forced call that wrote words, sets the same time.
+    chat.model.queue(_raw(REMINDER_RAW, "length"))
+    executed.clear()
+
+    reply = reply_of(chat.ask(asked))
+
+    assert [c["args"]["when"] for c in executed] == ["today at 11:00 AM"]
+    assert reply == CORD_SET_BY_FALLBACK.format(tail)
+
+
+def test_a_named_class_that_is_not_today_is_not_set_an_hour_out(chat, monkeypatch):
+    """On a Saturday "to class" names no time of today's: the time is the
+    user's, so no note, and the fallback leaves it to the retry rather than
+    set it an hour from now (review of c41250f)."""
+    saturday = _dt.datetime(2026, 10, 10, 9, 0)
+    _clock_at(monkeypatch, saturday, FRI_OCT_9)
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed, now=saturday))
+    chat.model.queue(_raw(REMINDER_RAW, "length"),
+                     "When's the class you need it for?")
+
+    reply = reply_of(chat.ask("remind me to bring the extension cord to class"))
+
+    assert "REMINDER TIME:" not in _system_of(chat.model.main[0])
+    assert executed == []
+    assert chat.model.main[1]["tool_choice"] == "auto"
+    assert reply == "When's the class you need it for?"
+
+
 # --------------------------------------------------------------------------
 # A reminder claimed with nothing called
 # --------------------------------------------------------------------------
@@ -463,6 +550,16 @@ def test_a_reminder_claim_is_known(said):
 ])
 def test_an_offer_a_denial_or_a_description_is_no_reminder_claim(said):
     assert bt.detect_hallucinated_action(said) is None
+
+
+def test_another_claim_beside_a_reminder_claim_is_still_judged():
+    """The first claim found is the one judged. Ahead of the others, the
+    reminder claim hid a camera claim, which then went unchecked on the fast
+    path once the reminder was found not asked for (review of c21427e)."""
+    assert bt.detect_hallucinated_action(
+        "I can see you at your desk. Reminder set for 3.") == "capture_camera"
+    assert bt.detect_hallucinated_action(
+        "I've re-read the document. Reminder set for 3.") == "search_documents"
 
 
 ASKED_WHEN = [
@@ -515,6 +612,108 @@ def test_a_claimed_reminder_nobody_asked_for_is_not_made_real(chat, monkeypatch,
     assert "Reminder set" not in reply
 
 
+# Each executed create_reminder in the review of c21427e: whether a reminder
+# was asked for was "remind", "reminder", "event", "appointment", "calendar",
+# "schedule" or "book" anywhere in the message, inside other words too.
+CLAIMED = "Got it. I've set a reminder for tomorrow at 10:00 AM for that."
+
+
+@pytest.mark.parametrize("said", [
+    "don't remind me about the dentist, I already called",
+    "Great. Can you remind me of those ideas?",
+    "I'll eventually get to the textbook chapter.",
+    "that reminds me of my grandmother's kitchen",
+])
+def test_a_reminder_claim_nobody_asked_for_runs_nothing(chat, monkeypatch, said):
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed))
+    chat.model.queue(CLAIMED,
+                     tool_call("create_reminder", user_name="Alex", title="X",
+                               when="tomorrow at 10am"),
+                     "Okay.", "Okay.")
+
+    reply_of(chat.ask(said))
+
+    assert executed == []
+    assert "required" not in [p.get("tool_choice") for p in chat.model.main], \
+        "the claim was forced through"
+
+
+@pytest.mark.parametrize("said", [
+    "can you remind me to call the dentist tomorrow at 3?",
+    "Remind me to test the e-mail reminder in 2 minutes.",
+    "Can you give me a reminder in 15 minutes before the meeting with Bob.",
+    "Can you set a reminder at 3:40.",
+    "Set a reminder for 9:15 AM.",
+    "I have a meeting with Mike at 9:15 this morning I want you to set a "
+    "reminder for 10 minutes before the meeting",
+    "Please schedule a meeting with Bob for me for tonight at 7:00 PM and add "
+    "it to the calendar.",
+    "what's the weather tomorrow? and remind me to take an umbrella",
+    "check my email and remind me to call the clinic back",
+    "don't let me forget to email Mark",
+    "remember to buy milk",
+    "I need a reminder to call mom at 4",
+    "reminder for 3 pm please",
+    "remind me about the dentist tomorrow at 3",
+    "blue, set an alarm for 6",
+])
+def test_what_asks_for_a_reminder(said):
+    assert asks_for_reminder(said.lower())
+
+
+@pytest.mark.parametrize("said", [
+    # From the log (the claim scan of c21427e): none asked for a new one.
+    "The meeting is actually scheduled for today.",
+    "No need to set reminders for this the massages start in the morning I "
+    "think at 10 AM.",
+    "It feels pretty good. I'm starting my LTA today, but that's a limited "
+    "term appointment.",
+    "revise my calendar",
+    "Great. Can you remind me of those ideas?",
+    # The review's.
+    "any new email about my dentist appointment?",
+    "check my email for anything about the event on Friday",
+    "don't remind me about the dentist, I already called",
+    "that reminds me of my grandmother's kitchen",
+    "I'll eventually get to the textbook chapter.",
+    "hi\nno need for a reminder, thanks",
+    "The events at the conference were great",
+    "remind me what we decided about the lab",
+    "can you remind me who I was meeting with this morning?",
+    "please don't set a reminder for that",
+    "I'll remind you when I get there",
+    "did the reminder for the dentist go off?",
+    "the book is on my desk",
+])
+def test_what_asks_for_no_reminder(said):
+    assert not asks_for_reminder(said.lower())
+    assert not bt._user_requested_action("create_reminder", said)
+
+
+@pytest.mark.parametrize("before, answer, asked", [
+    ("Sure. What time should I remind you to call the dentist?",
+     "make it 4 this afternoon", True),
+    ("Want me to set a reminder for when they get home?", "yes", True),
+    ("Would you like a reminder for that?", "sure, at 4", True),
+    ("I can remind you at 3 if you like.", "please do", True),
+    ("What should I remind you about, and when?", "the grades, by 5", True),
+    # A question with a reminder in it is no offer.
+    ("Glad to hear it. Did the reminder I set go off on time?", "yes it did", False),
+    ("What did the reminder say?", "to call the clinic", False),
+    # An answer that leaves it open, or turns it down.
+    ("Want me to remind you about it later?", "maybe, I'll let you know", False),
+    ("Want me to remind you about it later?", "maybe", False),
+    ("Want me to set a reminder for when they get home?", "no thanks", False),
+    ("Want me to set a reminder for 9?", "not yet", False),
+])
+def test_what_answers_blues_reminder_offer(before, answer, asked):
+    conversation = [{"role": "user", "content": "the dentist thing"},
+                    {"role": "assistant", "content": before},
+                    {"role": "user", "content": answer}]
+    assert tool_pipeline._answers_a_reminder_offer(conversation, answer) is asked
+
+
 def test_a_reminder_in_a_looked_up_answer_runs_nothing(chat):
     """A fast-path answer that says "Reminder set" (an email, a page) forced
     the claimed tool on a retry; a reminder is run only when asked for."""
@@ -526,6 +725,50 @@ def test_a_reminder_in_a_looked_up_answer_runs_nothing(chat):
     assert [c["tool"] for c in chat.executed] == ["get_weather"]
     assert len(chat.model.main) == 1
     assert reply.startswith("Sunny and 18 tomorrow.")
+
+
+@pytest.mark.parametrize("asked", [
+    "any new email about my dentist appointment?",
+    "check my email for anything about the event on Friday",
+])
+def test_a_reminder_in_a_mail_read_out_runs_nothing(chat, monkeypatch, asked):
+    """Review of c21427e: "appointment" and "event" (and "event" inside
+    "eventually") counted as asking for a reminder, so a summary of the
+    clinic's mail ran create_reminder."""
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed))
+    chat.model.queue("Yes, the clinic wrote back. Reminder set for your cleaning "
+                     "on Friday at 3 PM, they said.",
+                     tool_call("create_reminder", user_name="Alex",
+                               title="Cleaning", when="Friday at 3pm"),
+                     "Done.")
+
+    reply = reply_of(chat.ask(asked))
+
+    assert [c["tool"] for c in executed] == ["read_gmail"]
+    assert len(chat.model.main) == 1
+    assert reply.startswith("Yes, the clinic wrote back.")
+
+
+def test_a_reminder_asked_for_beside_a_lookup_is_made_real(chat, monkeypatch):
+    """The fast path forces a claimed reminder that was asked for, and asks
+    for what to remind about and when, not an email's recipient, subject
+    and body."""
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed))
+    chat.model.queue("Rain tomorrow. Reminder set for 8 AM to take an umbrella.",
+                     tool_call("create_reminder", user_name="Alex",
+                               title="Take an umbrella", when="tomorrow at 8am"),
+                     "Set for 8 tomorrow morning.")
+
+    chat.ask("what's the weather tomorrow? and remind me to take an umbrella")
+
+    assert [c["tool"] for c in executed] == ["get_weather", "create_reminder"]
+    forced = chat.model.main[1]
+    assert forced["tool_choice"] == "required"
+    note = json.dumps(forced["messages"])
+    assert "extract what to remind about and when" in note
+    assert "recipient" not in note
 
 
 @pytest.fixture
@@ -580,6 +823,21 @@ def test_mail_that_asks_for_none_gets_no_reminder_from_a_claim(owner_mail):
     owner_mail.replies.append("Thanks Alex! Reminder set for the girls' dance. — Blue")
 
     owner_mail.reply_to("the girls have dance tonight, just so you know")
+
+    assert owner_mail.executed == []
+    assert len(owner_mail.calls) == 1
+
+
+@pytest.mark.parametrize("body", [
+    "no need for a reminder, thanks",
+    "The events at the conference were great",
+])
+def test_mail_that_mentions_a_reminder_or_an_event_gets_none(owner_mail, body):
+    """Both counted as asking for one (review of c21427e): "reminder" with
+    its "no need" unread, and "event" inside "events"."""
+    owner_mail.replies.append("Thanks Alex! Reminder set for Friday. — Blue")
+
+    owner_mail.reply_to(body)
 
     assert owner_mail.executed == []
     assert len(owner_mail.calls) == 1
@@ -895,6 +1153,10 @@ def test_a_call_written_as_text_is_still_run(loop):
     ("set a reminder to submit grades", ("to", "submit grades")),
     ("set a reminder for the dentist", ("about", "the dentist")),
     ("remind me that the plumber is coming", ("that", "the plumber is coming")),
+    # A class is no time: the pick finds it later today, or leaves the time
+    # to the user (test_a_named_class_that_is_not_today_…).
+    ("remind me to bring the cord to class", ("to", "bring the cord to class")),
+    ("remind me to print the DH399 handout", ("to", "print the DH399 handout")),
     ("set a reminder", ("", "")),
     ("remind me", ("", "")),
     ("can you set me a reminder?", ("", "")),
@@ -926,7 +1188,6 @@ def test_what_a_plain_reminder_request_asks_for(text, ask):
     "remind me to leave at half past nine",
     "remind me to take my pills at dinner",
     "remind me to read to the kids at bedtime",
-    "remind me to bring the cord to class",
     "remind me to ask about it in class",
     "remind me to renew my passport in March",
     "remind me to renew my passport in may",
@@ -991,6 +1252,62 @@ def test_a_reminder_the_calendar_refused_is_not_claimed(monkeypatch):
 
     assert "remind you at" not in reply
     assert "didn't save" in reply
+
+
+def test_a_class_not_today_is_left_to_the_retry_by_the_fallback(monkeypatch):
+    """No pick for "to class" when no class is later today: not an hour from
+    now (review of c41250f)."""
+    executed = []
+    monkeypatch.setattr(bt, "execute_tool", _calendar(executed))
+
+    assert tool_pipeline._reminder_fallback(
+        "remind me to bring the cord to class", "Alex", now=FIXED_NOW) is None
+    assert executed == []
+
+
+# Told when="tomorrow at 9:00 AM" at 11:59 PM, a call that runs after midnight
+# set it a day late; the fallback works its day word out when it runs, the
+# model's call did not (review of c21427e).
+LATE_PICK = ReminderPick(_dt.datetime(2026, 10, 6, 9, 0))
+
+
+@pytest.mark.parametrize("when, now, sent", [
+    # The day turned: the note's "tomorrow" is today now.
+    ("tomorrow at 9:00 AM", (6, 0, 0, 5), "today at 9:00 AM"),
+    ("Tomorrow at 9:00 AM", (6, 0, 0, 5), "today at 9:00 AM"),
+    # Still the day of the pick.
+    ("tomorrow at 9:00 AM", (5, 23, 59, 58), "tomorrow at 9:00 AM"),
+    # A time of the model's own is left alone.
+    ("tomorrow at 10:00 AM", (6, 0, 0, 5), "tomorrow at 10:00 AM"),
+    ("today at 9:00 AM", (6, 0, 0, 5), "today at 9:00 AM"),
+])
+def test_the_picked_day_word_is_worked_out_when_the_call_runs(when, now, sent):
+    args = {"user_name": "Alex", "title": "Call the dentist", "when": when}
+    out = tool_pipeline._reminder_day_now(args, LATE_PICK,
+                                          _dt.datetime(2026, 10, *now))
+    assert out["when"] == sent
+    assert args["when"] == when, "the caller's arguments were changed in place"
+    assert tool_pipeline._reminder_day_now(args, None) is args
+
+
+def test_the_loop_sets_a_picked_reminder_for_the_day_it_was_picked(monkeypatch, loop):
+    class AfterMidnight(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 6, 0, 0, 5)
+
+    monkeypatch.setattr(tool_pipeline, "datetime", AfterMidnight)
+    loop.model.queued = [tool_call("create_reminder", user_name="Alex",
+                                   title="Call the dentist",
+                                   when="tomorrow at 9:00 AM"),
+                         "Set for 9 this morning."]
+    text = "remind me to call the dentist"
+
+    tool_pipeline.run_tool_loop(
+        text, None, [{"role": "user", "content": text}], "create_reminder", {},
+        False, text, 3, None, "Alex", reminder_pick=LATE_PICK)
+
+    assert [c["args"]["when"] for c in loop.executed] == ["today at 9:00 AM"]
 
 
 # --------------------------------------------------------------------------

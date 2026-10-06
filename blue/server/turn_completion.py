@@ -815,12 +815,16 @@ def _no_record_that_day(question, evidence, *, robot, user_name):
 # previous response was a generic template" (8758). The draft is left out:
 # the note rides inside the user's live turn, framed as a check on a draft
 # that was never sent. The guards' own notes still say "your previous reply",
-# so the frame says what that means.
+# "your last reply" (reply_guards: "…your last reply acknowledged a
+# correction…") and "You just told the user…", so the frame says what they
+# mean: with the draft gone, "your last reply" could be read as the reply
+# before it, which the user did see (review of c21427e).
 _REGEN_FRAME_HEAD = (
     "[Internal check, not from the user: your first draft of a reply to this "
     "message was held back, and the user has not seen it. In the note below, "
-    "\"your previous reply\", \"your draft\", \"that reply\" and \"you just "
-    "said\" mean that unsent draft.\n")
+    "\"your previous reply\", \"your last reply\", \"your draft\", \"that "
+    "reply\", \"you just said\" and \"you just told the user\" mean that "
+    "unsent draft, not anything the user saw.\n")
 _REGEN_FRAME_TAIL = (
     "\nNow write the reply the user will see, as your first answer to this "
     "message: don't apologise for the draft, mention it, or carry on from "

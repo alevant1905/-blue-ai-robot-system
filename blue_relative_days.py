@@ -720,8 +720,15 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
 # Any hint of when, and any word that could anchor one: then the time is the
 # user's to give and nothing is picked. Deliberately wide: a miss sets "take
 # my meds at nine" for a picked time (review of c41250f), while a false hit
-# only leaves the time to the model, as before. Shared with the forced-call
-# fallback (blue/server/tool_pipeline._reminder_ask).
+# only leaves the time to the model, as before. Read through
+# names_reminder_time, which the forced-call fallback shares
+# (blue/server/tool_pipeline._reminder_ask). A class is not a time: "remind
+# me to bring the extension cord to class" or "…for DH399" named one by its
+# noun or its code's digits, so nothing was picked and the model invented the
+# time again, when the class itself says when (review of c21427e). Now the
+# class is looked for later today, and only when it isn't there is the time
+# left to the user (reminder_pick), as before: "to class" an hour from now on
+# a day with none was the c41250f bug. "before class" still names a time.
 REMINDER_TIME_CUE_RE = re.compile(
     r"\d"
     # a clock in words: "at nine", "four thirty", "half past", "five o'clock",
@@ -734,10 +741,10 @@ REMINDER_TIME_CUE_RE = re.compile(
     r"|mon|tues?|wed|thu|thurs?|fri|sat|sun|weekend"
     r"|january|february|march|april|may|june|july|august|september|october"
     r"|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
-    # a part of the day, a meal, a class, a deadline
+    # a part of the day, a meal, a deadline
     r"|morning|afternoon|evening|night|overnight|eod|eow|eom|cob|first thing"
     r"|end of|breakfast|brunch|lunch(?:time)?|dinner(?:time)?|supper|bedtime"
-    r"|class(?:es)?|lecture|seminar|meeting|office hours|semester|term"
+    r"|office hours|semester|term"
     r"|holidays?|vacation|christmas|thanksgiving|easter"
     # a word that anchors one: "at lunch", "by Friday", "in March", "on the
     # way home", "next time", "this pm", "in a few", "after work"
@@ -746,6 +753,43 @@ REMINDER_TIME_CUE_RE = re.compile(
     r"|daily|weekly|monthly|minutes?|mins?|hours?|hrs?|days?|weeks?|months?"
     r"|years?|a (?:bit|while|moment|sec|second))\b",
     re.I)
+
+
+# A course code as it is written in a message: "DH399", "dh399", "CS101-A",
+# "DH 399". Its digits are no time. Not "dh 399" (and not "mom 1030"), and
+# not a time word before a number ("at 1030", "fri 0930"): those stay cues.
+_WRITTEN_COURSE_CODE_RE = re.compile(
+    r"\b(?:(?P<upper>[A-Z]{2,5})[\s-]?|(?P<any>[A-Za-z]{2,5})-?)\d{3,4}\b")
+
+
+def _is_time_word(letters: str) -> bool:
+    return bool(REMINDER_TIME_CUE_RE.fullmatch(letters or ""))
+
+
+def _written_course_codes(text: str) -> List[str]:
+    return [m.group(0) for m in _WRITTEN_COURSE_CODE_RE.finditer(text or "")
+            if not _is_time_word(m.group("upper") or m.group("any"))]
+
+
+def names_reminder_time(text: str) -> bool:
+    """Does a reminder request name a time, or anything that could anchor
+    one? A course code is not a time: "…for DH399" names none."""
+    text = text or ""
+    for code in _written_course_codes(text):
+        text = text.replace(code, " ")
+    return bool(REMINDER_TIME_CUE_RE.search(text))
+
+
+# The events a reminder request can name instead of a time, as the cue test
+# read them before (review of c21427e): "to class", "for the seminar", "for
+# DH399". Not "the lab": that set no time before and still doesn't.
+_NAMES_AN_EVENT_RE = re.compile(
+    r"\b(?:class(?:es)?|lectures?|seminars?|meetings?)\b", re.I)
+
+
+def _names_an_event(text: str) -> bool:
+    return bool(_NAMES_AN_EVENT_RE.search(text or "")
+                or _written_course_codes(text))
 
 
 class ReminderPick(NamedTuple):
@@ -797,8 +841,10 @@ _ANCHOR_MIN_AHEAD = timedelta(minutes=20)
 
 
 def _course_codes(text: str) -> set:
+    """'DH399' for "dh 399", but nothing for "at 1030"."""
     return {f"{letters.upper()}{digits}"
-            for letters, digits in _COURSE_CODE_RE.findall(text or "")}
+            for letters, digits in _COURSE_CODE_RE.findall(text or "")
+            if not _is_time_word(letters)}
 
 
 def _event_name(title: str) -> str:
@@ -809,22 +855,52 @@ def _event_name(title: str) -> str:
     return re.split(r"\s*[:(]", (title or "").strip(), 1)[0].strip() or "your event"
 
 
-def _talked_about(title: str, said: str) -> bool:
-    """Do the user's recent words name this event: its course code, a word of
-    its title, or the kind of thing it is ("class", "the lab", "meeting")?"""
+def _named(title: str, said: str) -> bool:
+    """Do the user's recent words name this event: its course code, or a
+    word of its title?"""
     if _course_codes(title) & _course_codes(said):
         return True
     low = said.lower()
-    for word in set(re.findall(r"[a-z]+", (title or "").lower())):
-        if (len(word) >= 5 and word not in _PLAIN_TITLE_WORDS
-                and re.search(rf"\b{word}\b", low)):
-            return True
+    return any(len(word) >= 5 and word not in _PLAIN_TITLE_WORDS
+               and re.search(rf"\b{word}\b", low)
+               for word in set(re.findall(r"[a-z]+", (title or "").lower())))
+
+
+def _named_by_kind(title: str, said: str) -> bool:
+    """Do they name the kind of thing it is: "class" or "the lab" for a
+    class, "meeting" for a meeting?"""
     if _CLASS_WORD_RE.search(said) and (
             _COURSE_CODE_RE.search(title or "")
             or _CLASS_WORD_RE.search(title or "")):
         return True
     return bool(_MEETING_WORD_RE.search(said)
                 and _MEETING_WORD_RE.search(title or ""))
+
+
+def _talked_about(events: Sequence[Mapping[str, Any]],
+                  said: str) -> Optional[Mapping[str, Any]]:
+    """The event the user's recent words point at, of `events` (soonest
+    first), or None.
+
+    By name first, across all of them: on Fridays, CS101-A at 8:30 and DH399
+    at 11:30, at 7:45, after "what are we covering in dh399?" and "…the
+    lab…", the first event that "lab" fit was CS101-A's, and the reminder
+    went to 8:00 (review of c21427e). Only then by kind, and not when the
+    words name a course that none of today's is: that class is another
+    day's. With more than one of that kind, the soonest: a reminder before
+    the first class is never too late for the one after it.
+    """
+    if not said:
+        return None
+    for occurrence in events:
+        if _named(str(occurrence.get("title") or ""), said):
+            return occurrence
+    if _course_codes(said):
+        return None
+    for occurrence in events:
+        if _named_by_kind(str(occurrence.get("title") or ""), said):
+            return occurrence
+    return None
 
 
 def _for_speaker(occurrence: Mapping[str, Any], speaker: str) -> bool:
@@ -850,7 +926,7 @@ def reminder_pick(user_texts: Sequence[str], now: datetime,
     (blue_tools_enhanced.occurrences_in_window); only the speaker's count.
     """
     texts = [t for t in (user_texts or ()) if isinstance(t, str)]
-    if texts and REMINDER_TIME_CUE_RE.search(texts[-1]):
+    if texts and names_reminder_time(texts[-1]):
         return None
     said = " \n".join(texts[-3:])
     # Ten minutes from now, rounded up to the next five.
@@ -859,17 +935,22 @@ def reminder_pick(user_texts: Sequence[str], now: datetime,
         floor += timedelta(minutes=1)
     floor += timedelta(minutes=-floor.minute % 5)
     events = sorted(
-        (o for o in (occurrences or ()) if isinstance(o.get("start"), datetime)),
+        (o for o in (occurrences or ())
+         if isinstance(o.get("start"), datetime)
+         and o["start"].date() == now.date()
+         and o["start"] - now > _ANCHOR_MIN_AHEAD
+         and _for_speaker(o, speaker)),
         key=lambda o: o["start"])
-    for occurrence in events:
+    occurrence = _talked_about(events, said)
+    if occurrence is not None:
         starts = occurrence["start"]
-        if (starts.date() != now.date() or starts - now <= _ANCHOR_MIN_AHEAD
-                or not _for_speaker(occurrence, speaker)):
-            continue
-        title = str(occurrence.get("title") or "")
-        if said and _talked_about(title, said):
-            return ReminderPick(max(starts - _ANCHOR_LEAD, floor),
-                                _event_name(title), starts)
+        return ReminderPick(max(starts - _ANCHOR_LEAD, floor),
+                            _event_name(str(occurrence.get("title") or "")),
+                            starts)
+    # "…to class", "…for DH399" with no such event later today: the class
+    # says when, and it isn't today's, so the time is the user's to give.
+    if texts and _names_an_event(texts[-1]):
+        return None
     return ReminderPick(default_reminder_time(now))
 
 
@@ -879,6 +960,12 @@ def reminder_when(at: datetime, now: datetime) -> str:
     days = (at.date() - now.date()).days
     day = {0: "today", 1: "tomorrow"}.get(days) or short_date(at.date(), now.date())
     return f"{day} at {clock(at)}"
+
+
+def _part_of_day(at: datetime) -> str:
+    if at.hour < 12:
+        return "this morning"
+    return "this afternoon" if at.hour < 17 else "this evening"
 
 
 def reminder_note(pick: ReminderPick, now: datetime,
@@ -896,7 +983,14 @@ def reminder_note(pick: ReminderPick, now: datetime,
         how = (f"{pick.event} starts at {clock(pick.starts)} today, so use "
                f"when=\"{when}\" ({before})")
     elif pick.at.date() == now.date():
-        how = f"Use when=\"{when}\" (about an hour from now)"
+        # The default is about an hour off, except before 7 AM: then it is
+        # 9 AM, and "(about an hour from now)" at 0:30 was eight and a half
+        # hours off (review of c21427e).
+        if timedelta(minutes=40) <= pick.at - now <= timedelta(minutes=80):
+            off = "about an hour from now"
+        else:
+            off = f"{_part_of_day(pick.at)}, {time_until_words(pick.at, now)}"
+        how = f"Use when=\"{when}\" ({off})"
     else:
         how = f"Use when=\"{when}\" ({long_date(pick.at.date())})"
     return (f"\nREMINDER TIME: {who} didn't say when. {how}, and say in your "

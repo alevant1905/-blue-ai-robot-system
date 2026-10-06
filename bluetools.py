@@ -1608,13 +1608,14 @@ from blue.tool_selector import (
     ImprovedToolSelector,
     integrate_with_existing_system,
 )
+from blue.tool_selector.detectors.calendar import asks_for_reminder
 from blue.tool_selector.detectors.gmail import asks_to_send_mail
 from blue.utils import strip_conversational_filler, strip_pasted_block
 from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
 from blue_relative_days import (asked_date_lines, date_distance, long_date,
-                                reminder_note, reminder_pick, short_date,
-                                time_until_words)
+                                names_reminder_time, reminder_note,
+                                reminder_pick, short_date, time_until_words)
 
 # Direct Ohbot-family head control (this branch only — replaces the Ohbot app
 # for the head). The module is defensive: if a library isn't installed or a
@@ -10479,23 +10480,6 @@ _ACTION_CLAIM_PATTERNS = {
         r"document\s+(?:has been|is|was)\s+(?:created|saved))\b",
         re.IGNORECASE,
     ),
-    # "Reminder set for today at 11:00 AM", "I've set a reminder for 9" with
-    # nothing called. Asked "when?" first, the answer turn claimed the
-    # reminder with no call 12 times in 12 (2026-09-25 replays), and nothing
-    # here knew a reminder. Only the forms that say it was just done: "I've
-    # set a reminder", and "Reminder set" opening a sentence or after
-    # "Done —". Not one already in the calendar described ("You've got a
-    # reminder set for 9", "your reminder is set for Friday"), a hedge
-    # ("once the reminder is set"), "No reminder set yet" or an offer.
-    "create_reminder": re.compile(
-        r"\bi(?:['’]ve| have)\s+(?:just\s+|already\s+|now\s+|also\s+"
-        r"|gone ahead and\s+)?(?:set|created|added|scheduled|saved|booked)\s+"
-        r"(?:a|the|that|this|you a|your|a quick)\s+reminder\b"
-        r"|(?:^|[.!?:;—–-]\s*|\b(?:done|ok(?:ay)?|got it|sure|great|perfect"
-        r"|all set|alright)\b[,!.]?\s+)(?:\*\*)?reminders?(?:['’]s| is| has been)?"
-        r"\s+(?:now\s+|all\s+)?(?:set|created|scheduled|added|saved|booked)\b",
-        re.IGNORECASE | re.MULTILINE,
-    ),
     # Claims to have read/reviewed a specific document. Without this, the
     # model can confidently say "I've re-read Job_Talk_Script7.docx" with
     # zero tool calls — pure hallucination.
@@ -10528,6 +10512,27 @@ _ACTION_CLAIM_PATTERNS = {
         r")",
         re.IGNORECASE,
     ),
+    # "Reminder set for today at 11:00 AM", "I've set a reminder for 9" with
+    # nothing called. Asked "when?" first, the answer turn claimed the
+    # reminder with no call 12 times in 12 (2026-09-25 replays), and nothing
+    # here knew a reminder. Only the forms that say it was just done: "I've
+    # set a reminder", and "Reminder set" opening a sentence or after
+    # "Done —". Not one already in the calendar described ("You've got a
+    # reminder set for 9", "your reminder is set for Friday"), a hedge
+    # ("once the reminder is set"), "No reminder set yet" or an offer.
+    # Last: the first claim found is the one judged, and a reminder claim is
+    # forced only when asked for. Ahead of the others, "I can see you at your
+    # desk. Reminder set for 3." was judged as a reminder and the camera
+    # claim went unchecked (review of c21427e).
+    "create_reminder": re.compile(
+        r"\bi(?:['’]ve| have)\s+(?:just\s+|already\s+|now\s+|also\s+"
+        r"|gone ahead and\s+)?(?:set|created|added|scheduled|saved|booked)\s+"
+        r"(?:a|the|that|this|you a|your|a quick)\s+reminder\b"
+        r"|(?:^|[.!?:;—–-]\s*|\b(?:done|ok(?:ay)?|got it|sure|great|perfect"
+        r"|all set|alright)\b[,!.]?\s+)(?:\*\*)?reminders?(?:['’]s| is| has been)?"
+        r"\s+(?:now\s+|all\s+)?(?:set|created|scheduled|added|saved|booked)\b",
+        re.IGNORECASE | re.MULTILINE,
+    ),
 }
 
 
@@ -10552,13 +10557,15 @@ def detect_hallucinated_action(response: str) -> str | None:
 # regenerated or scrubbed, never executed.
 # Mail is judged by the email detector's own test of a request addressed to
 # Blue (blue/tool_selector/detectors/gmail.asks_to_send_mail), not by these:
-# "email" inside "emails them a digest" made a remark a request to send.
+# "email" inside "emails them a digest" made a remark a request to send. A
+# reminder the same way (calendar.asks_for_reminder): with these words, "event"
+# inside "eventually" and "appointment" in "any new email about my dentist
+# appointment?" turned a claimed reminder into a real one, and so did "don't
+# remind me" and "remind me of those ideas" (review of c21427e).
 _MAIL_CLAIM_TOOLS = frozenset({"send_gmail", "reply_gmail", "email_snapshot"})
 _ACTION_REQUEST_WORDS = {
     "capture_camera": ("photo", "picture", "camera", "snapshot", "look", "see",
                        "capture", "pic", "watch"),
-    "create_reminder": ("remind", "reminder", "timer", "alarm", "schedule",
-                        "calendar", "appointment", "event", "book"),
     "create_note": ("note", "write down", "jot", "save", "remember this"),
 }
 
@@ -10621,6 +10628,8 @@ def _user_requested_action(tool_name: str, user_text: str) -> bool:
     t = _intent_text(user_text or "").lower()
     if tool_name in _MAIL_CLAIM_TOOLS:
         return asks_to_send_mail(t)
+    if tool_name == "create_reminder":
+        return asks_for_reminder(t)
     words = _ACTION_REQUEST_WORDS.get(tool_name)
     if not words:
         return True
@@ -14340,16 +14349,23 @@ def _pin_reminder_time(conversation_messages, messages, user_name, now=None):
     note goes ahead of the tail notes, and the turn's system message is kept
     again with it in, so a guard's regeneration reads the same one. Returns
     the ReminderPick, which the fallback for a forced call that wrote words
-    also uses, or None when the request names a time."""
+    also uses, or None when the request names a time, a class that isn't
+    later today, or nothing to remind about ("set a reminder": the fallback
+    asks what and when, and a note saying when would only invite a made-up
+    title)."""
     from datetime import datetime
     now = now or datetime.now()
     texts = [_intent_text(_get_text_content(m)) for m in messages
              if m.get("role") == "user"][-3:]
     speaker = (user_name or "Alex").strip() or "Alex"
     # A request that names a time needs no calendar read.
-    if reminder_pick(texts, now) is None:
+    if not texts or names_reminder_time(texts[-1]):
+        return None
+    if _tool_pipeline._reminder_ask(texts[-1]) == ("", ""):
         return None
     pick = reminder_pick(texts, now, _reminder_occurrences(now), speaker)
+    if pick is None:
+        return None
     head = conversation_messages[0] if conversation_messages else None
     if (head and head.get("role") == "system"
             and isinstance(head.get("content"), str)):
