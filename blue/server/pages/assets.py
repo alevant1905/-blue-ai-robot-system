@@ -15,7 +15,8 @@ BLUE_CSS = r"""
    or kid mode) simply sets data-theme="light" — every rule here stands down
    and the pages' original cream styling shows through untouched.
    ========================================================================== */
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+/* Fonts are the device's own: a Google Fonts import here sent a request
+   out of the house on every page load (removed 2026-12-15). */
 
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
        text-rendering: optimizeLegibility; scroll-behavior: smooth; }

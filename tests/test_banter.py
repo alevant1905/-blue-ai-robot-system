@@ -150,7 +150,9 @@ def test_lineup_route_honours_a_named_starter(banter_module):
 
 
 def test_banter_page_contains_three_robot_controls(banter_module):
+    from blue.server.static import with_scripts
     response = _client(banter_module).get("/banter")
+    response.data = with_scripts(response.get_data(as_text=True)).encode("utf-8")
 
     assert response.status_code == 200
     assert b"Comedic Banter" in response.data

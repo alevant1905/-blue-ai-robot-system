@@ -622,6 +622,8 @@ def test_browser_bounds_open_runs_and_only_rolls_distinct_branches(duet_module):
     page_path = duet_module.os.path.join(
         duet_module.os.path.dirname(duet_module.__file__), "..", "pages", "duet.py")
     source = open(duet_module.os.path.abspath(page_path), encoding="utf-8").read()
+    from blue.server.static import read_static_asset
+    source += read_static_asset("js", "duet.js")      # the script, since 2026-12-15
     assert "open-ended (up to 3 distinct inquiries)" in source
     assert '<option value="10" selected>' in source
     assert "function rolloverContinuousInquiry()" in source

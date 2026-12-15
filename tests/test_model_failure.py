@@ -144,8 +144,8 @@ def test_the_failure_kinds():
 
 def test_the_chat_page_neither_speaks_nor_resends_a_failure():
     from blue.server.pages import chat as chat_page
-    source = str(getattr(chat_page, "CHAT_HTML", "")) or open(
-        chat_page.__file__, encoding="utf-8").read()
+    from blue.server.static import with_scripts
+    source = with_scripts(chat_page.CHAT_HTML)
     branch = source.index("data.blue_error")
     assert branch < source.index("speak(reply)")
     assert "apiMessages.pop()" in source[branch:branch + 900]

@@ -10,7 +10,6 @@ INDEX_HTML = """
         <head>
             <title>Blue AI Robot System</title>
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet">
             <link rel="stylesheet" href="/assets/blue.css">
             <script src="/assets/blue.js" defer></script>
             <style>

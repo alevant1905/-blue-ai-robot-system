@@ -215,6 +215,9 @@ def panel_module(monkeypatch):
     sys.modules.pop("blue.server.routes.panel", None)
 
 
+from blue.server.static import with_scripts
+
+
 def _client(module):
     app = Flask("panel-test")
     module.register(app)
@@ -224,7 +227,7 @@ def _client(module):
 
 def test_panel_page_contains_three_robot_controls_and_library(panel_module):
     response = _client(panel_module).get("/panel")
-    html = response.get_data(as_text=True)
+    html = with_scripts(response.get_data(as_text=True))
 
     assert response.status_code == 200
     assert "Panel Mode" in html
@@ -604,7 +607,7 @@ def test_the_floor_lasts_exactly_one_answer(panel_module):
     Before this, whoever spoke last kept the floor, so an unaddressed remark to
     the room was quietly answered by the previous speaker.
     """
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
 
     # Released in the finally, so a failed or errored turn releases it too.
     assert "if(!heldForFollowUp)setActive('')" in html
@@ -615,7 +618,7 @@ def test_the_floor_lasts_exactly_one_answer(panel_module):
 def test_a_bare_name_still_holds_the_floor(panel_module):
     """"Hexia" on its own IS the act of addressing her — she waits for the
     sentence that follows rather than being dropped immediately."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
 
     held = html.index("heldForFollowUp=true")
     name_only = html.index("routing.nameOnly")
@@ -624,7 +627,7 @@ def test_a_bare_name_still_holds_the_floor(panel_module):
 
 def test_interrupting_releases_the_floor(panel_module):
     """Cut off mid-answer is still an answer that ended."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     body = html[html.index("function interruptReply("):]
     body = body[:body.index("async function submitUtterance(")]
     assert "setActive('')" in body
@@ -632,13 +635,13 @@ def test_interrupting_releases_the_floor(panel_module):
 
 def test_the_page_describes_the_one_answer_floor(panel_module):
     """The old copy promised the opposite behaviour."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "they keep it until you clearly call someone else" not in html
     assert "the floor returns to the room" in html
 
 
 def test_an_unaddressed_remark_is_told_to_use_a_name(panel_module):
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "Everyone heard that. Call Blue, Hexia, or Casper by name" in html
     assert "'Panel is listening. Call a robot by name.'" in html
 
@@ -683,7 +686,7 @@ def test_the_route_endpoint_accepts_a_list_floor(panel_module):
 def test_everyone_holds_the_floor_for_all_three_in_the_page(panel_module):
     """The page must set the floor from the target list, not from whatever the
     acknowledgement loop happened to light last."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "heldForFollowUp=true;setActive(targets);" in html
     # The floor is a list throughout.
     assert "activeRobots=[]" in html
@@ -976,7 +979,7 @@ def test_a_human_led_turn_still_requires_an_utterance(panel_module):
 
 
 def test_the_page_runs_the_discussion_itself_in_continuous_mode(panel_module):
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert 'id="continuousChk"' in html
     assert "async function runContinuous()" in html
     assert "mode:'continuous'" in html
@@ -993,7 +996,7 @@ def test_the_page_runs_the_discussion_itself_in_continuous_mode(panel_module):
 def test_the_next_turn_is_prepared_while_the_last_one_is_still_speaking(panel_module):
     """Speech is the slow part. Asking for the next turn only after it ends
     leaves a hole in the conversation the length of a whole generation."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     # Requested after the line is added to the transcript and before it is
     # spoken, so the prepared answer really does respond to what was just said.
     assert re.search(r"addTurn\(ticket\.id.*?primeNextTurn\(\);\s*await speakAs\(", html, re.S)
@@ -1004,7 +1007,7 @@ def test_the_next_turn_is_prepared_while_the_last_one_is_still_speaking(panel_mo
 def test_a_prepared_turn_is_thrown_away_once_the_room_moves_on(panel_module):
     """It answered a conversation that no longer exists — Alex cut in, or the
     discussion was stopped — so it must never be spoken."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "ticket={id:id,basis:roomBasis()" in html
     assert "if(ticket.basis!==roomBasis()){dropTicket(ticket);return null;}" in html
     # Every line said — and every document handed over — moves it on.
@@ -1016,7 +1019,7 @@ def test_a_prepared_turn_is_thrown_away_once_the_room_moves_on(panel_module):
 
 def test_the_pause_between_turns_is_adjustable_while_they_talk(panel_module):
     """A captured gap would only take effect the next time the panel started."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert 'id="paceRange"' in html
     assert 'type="range" min="0" max="8"' in html
     assert "await pauseBetweenTurns();" in html
@@ -1030,7 +1033,7 @@ def test_the_pause_between_turns_is_adjustable_while_they_talk(panel_module):
 
 def test_alex_can_barge_into_a_running_discussion(panel_module):
     """Without this, a robot is always mid-turn and he can never get a word in."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "if(busy){if(!continuousOn())return;interruptReply(false,true);}" in html
     # An unaddressed remark is dropped in human-led mode but joins the discussion
     # when it is running on its own.
@@ -1038,7 +1041,7 @@ def test_alex_can_barge_into_a_running_discussion(panel_module):
 
 
 def test_the_page_lets_alex_choose_who_opens(panel_module):
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert 'id="starterSel"' in html
     assert 'value="pico">Casper</option>' in html
     # Only on a fresh discussion, and the choice clears the no-repeat memory so
@@ -1051,7 +1054,7 @@ def test_the_page_lets_alex_choose_who_opens(panel_module):
 def test_the_page_can_pause_the_discussion_between_turns(panel_module):
     """Pausing is not stopping: the running order and anything already prepared
     survive it, and Alex can still ask them things while it is held."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert 'id="pauseBtn"' in html
     assert "function setPaused(on){" in html
     assert "if(paused){await sleep(200);continue;}" in html
@@ -1061,7 +1064,7 @@ def test_the_page_can_pause_the_discussion_between_turns(panel_module):
 
 
 def test_the_page_hands_a_document_over_mid_discussion(panel_module):
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "source.fresh=true;materials.push(source);materialsVersion+=1;" in html
     # A turn prepared before it arrived has not read it, so it is thrown away.
     assert "if(running){discardPreparedTurn();addNote('Alex hands the panel '" in html
@@ -1073,7 +1076,7 @@ def test_a_long_reply_is_spoken_in_chunks(panel_module):
     the robot stops mid-sentence and the panel moves on to the next one. The
     chat page hit this in 2026-07 and fixed it by queueing sentence-sized
     chunks; Panel Mode was still speaking the whole reply as one utterance."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "function speechChunks(text){" in html
     assert "for(const part of speechChunks(spoken)){" in html
     # The turn ends when the queue drains, not between two sentences of it.
@@ -1088,7 +1091,7 @@ def test_a_long_reply_is_spoken_in_chunks(panel_module):
 def test_the_speech_safety_net_allows_for_how_long_the_reply_is(panel_module):
     """The flat 45-second net was a second guillotine — a long turn spoken at a
     slower rate takes longer than that to say, on either voice path."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "setTimeout(finish,45000);" not in html
     assert "const spokenMs=frames.reduce((total,frame)=>total+frame[1],0)*1000;" in html
     assert "setTimeout(finish,Math.max(45000,Math.round(spokenMs*2)+20000));" in html
@@ -1099,7 +1102,7 @@ def test_a_robot_saying_stop_does_not_stop_the_panel(panel_module):
     "stop" — "we should stop pretending" — was heard as Alex calling the room
     to order, and it cut itself off mid-sentence. The echo guard already knew
     those were its own words; it was simply consulted second."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "function classifyHeard(text){" in html
     assert html.index("isLikelyRobotEcho(heard)") < html.index("isStopCommand(heard)")
     # The handler asks once, and never tests for a stop before the echo guard.
@@ -1109,7 +1112,7 @@ def test_a_robot_saying_stop_does_not_stop_the_panel(panel_module):
 
 def test_stopping_the_talking_stops_the_discussion(panel_module):
     """"Stop talking" that resumed a second later would just be ignoring him."""
-    html = _client(panel_module).get("/panel").get_data(as_text=True)
+    html = with_scripts(_client(panel_module).get("/panel").get_data(as_text=True))
     assert "if(!keepGoing&&continuousOn()){" in html
     assert "continuousChk.checked=false;saveSettings();" in html
 

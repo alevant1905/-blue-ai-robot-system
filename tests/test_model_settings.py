@@ -354,6 +354,8 @@ def test_the_chat_page_has_the_panel_but_not_in_kid_mode():
     with bt.app.test_request_context("/chat"):
         adult = render_template_string(CHAT_HTML, robot_name="Blue", kid=False)
         kid = render_template_string(CHAT_HTML, robot_name="Blue", kid=True)
+    from blue.server.static import with_scripts
+    adult, kid = with_scripts(adult), with_scripts(kid)
     assert 'id="speedBtn"' in adult and 'id="speedPanel"' in adult
     assert "'/model/settings'" in adult
     assert 'id="speedBtn"' not in kid and 'id="speedPanel"' not in kid

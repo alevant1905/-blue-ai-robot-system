@@ -765,12 +765,12 @@ def test_owner_routes_correct_delete_and_wipe(continuity_module):
     page = client.get("/continuity/hexia")
     assert page.status_code == 200
     assert b"Hexia Continuity" in page.data
-    assert b"/continuity/hexia" in page.data
+    assert b'"robot": "hexia"' in page.data      # the page script builds /continuity/hexia
 
     casper_page = client.get("/continuity/casper")
     assert casper_page.status_code == 200
     assert b"Casper Continuity" in casper_page.data
-    assert b"/continuity/casper" in casper_page.data
+    assert b'"robot": "casper"' in casper_page.data
     casper_state = client.get("/continuity/casper/state").get_json()
     assert casper_state["robot"] == "casper"
 

@@ -28,12 +28,16 @@ def register(app):
 
         Read from disk on every request and marked no-cache, so an edit to a
         page's script shows up on the next reload without restarting Blue.
+        The ETag lets a phone that already has this version keep it (a 304)
+        instead of downloading the chat page's 2,400 lines again.
         """
         body = read_static_asset("js", name)
         if body is None:
             return Response("Not found", status=404, mimetype="text/plain")
-        return Response(body, mimetype="application/javascript",
-                        headers={"Cache-Control": "no-cache"})
+        response = Response(body, mimetype="application/javascript",
+                            headers={"Cache-Control": "no-cache"})
+        response.add_etag()
+        return response.make_conditional(request)
 
     @app.route('/assets/fonts/<name>')
     def asset_font(name):

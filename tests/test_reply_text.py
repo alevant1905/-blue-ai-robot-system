@@ -132,7 +132,8 @@ def test_bracketed_tags_are_not_read_aloud(page_name, text, spoken):
     from blue.server.pages.banter import BANTER_HTML
     from blue.server.pages.panel import PANEL_HTML
 
-    page = {"panel": PANEL_HTML, "banter": BANTER_HTML}[page_name]
+    from blue.server.static import with_scripts
+    page = with_scripts({"panel": PANEL_HTML, "banter": BANTER_HTML}[page_name])
     script = _clean_speech(page) + (
         "\nprocess.stdout.write(JSON.stringify(cleanSpeech(%s)));" % json.dumps(text))
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True,

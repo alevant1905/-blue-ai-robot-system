@@ -93,8 +93,9 @@ def test_the_chat_page_takes_its_secure_address_from_the_settings():
     import bluetools as bt
     with bt.app.test_request_context("/chat"):
         html = bt._render_chat_page("blue").get_data(as_text=True)
-    assert 'const SECURE_URL = "https://pc.example-tailnet.ts.net/chat";' in html
-    assert "ts.net/chat \\u2014" not in html
+    assert '"secureUrl": "https://pc.example-tailnet.ts.net/chat"' in html
+    from blue.server.static import read_static_asset
+    assert "ts.net" not in read_static_asset("js", "chat.js")
 
 
 ADDRESS = re.compile(r"[\w.+-]+@(?:gmail\.com|yorku\.ca|wlu\.ca)\b", re.I)

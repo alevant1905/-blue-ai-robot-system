@@ -19,6 +19,10 @@ import pytest
 
 import bluetools as bt
 from blue.server.pages.chat import CHAT_HTML
+from blue.server.static import with_scripts
+
+# The page's script lives in blue/server/static/js/chat.js since 2026-12-15.
+CHAT_HTML = with_scripts(CHAT_HTML)
 
 PIXEL = base64.b64decode(
     b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"

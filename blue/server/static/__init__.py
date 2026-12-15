@@ -31,3 +31,19 @@ def read_static_asset(kind: str, name: str,
     if not path.is_file():
         return None
     return path.read_bytes() if binary else path.read_text(encoding="utf-8")
+
+
+_PAGE_SCRIPT_TAG = re.compile(r'<script src="/assets/js/([a-z0-9][a-z0-9_-]{0,63}\.js)"( defer)?></script>')
+
+
+def with_scripts(html: str) -> str:
+    """The page with its /assets/js scripts written back inline.
+
+    For tests and previews that read a page's code as one text, the way it
+    was before the scripts moved into files. A script that is missing stays
+    a src tag. The browser never gets this; it loads the files.
+    """
+    def inline(match):
+        body = read_static_asset("js", match.group(1))
+        return match.group(0) if body is None else f"<script>{body}</script>"
+    return _PAGE_SCRIPT_TAG.sub(inline, html or "")

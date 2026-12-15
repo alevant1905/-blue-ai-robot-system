@@ -12,6 +12,7 @@ are replaced, and a model call fails the test.
 
 import json
 import re
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -241,3 +242,52 @@ def test_evolving_a_profile_asks_the_model_about_that_robot(client, monkeypatch)
     assert "hexia: days" in asked[0][1]["content"]
     saved = json.load(open(bt.ROBOTS["hexia"]["profile_path"], encoding="utf-8"))
     assert saved["profile"] == "I am Hexia, a little further on."
+
+
+# Since 2026-12-15 the page scripts are files in blue/server/static/js, and
+# the pages load nothing from outside the house (Google Fonts went then).
+_PAGE_JS_RE = re.compile(r'<script src="(/assets/js/[^"]+)"')
+_STATIC_JS = sorted(p.name for p in (Path(__file__).resolve().parent.parent
+                                     / "blue" / "server" / "static" / "js").glob("*.js"))
+
+
+@pytest.mark.parametrize("path", [p for p, _ in PAGES])
+def test_every_script_a_page_names_is_served(client, path):
+    body = _get(client, path).get_data(as_text=True)
+    for src in _PAGE_JS_RE.findall(body):
+        served = _get(client, src)
+        assert served.status_code == 200, f"{path} names {src}, which is not served"
+        assert "javascript" in served.content_type
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+@pytest.mark.parametrize("name", _STATIC_JS)
+def test_each_page_script_file_parses(client, name, tmp_path):
+    served = _get(client, f"/assets/js/{name}")
+    assert served.status_code == 200
+    text = served.get_data(as_text=True)
+    assert not [ch for ch in text if ord(ch) < 32 and ch not in "\n\r\t"], name
+    _node_check(text, name, tmp_path)
+
+
+@pytest.mark.parametrize("path", [p for p, _ in PAGES])
+def test_the_page_loads_nothing_from_outside_the_house(client, path):
+    body = _get(client, path).get_data(as_text=True)
+    outside = re.findall(
+        r"""(?:<link[^>]+href|<script[^>]+src|@import\s+url\()\s*=?\s*["']?(https?://[^"')\s]+)""",
+        body, re.I)
+    assert not outside, f"{path} loads {outside}"
+
+
+def test_an_unknown_or_sneaky_script_name_is_not_served(client):
+    for name in ("nope.js", "..%2Fsecrets.js", "Chat.JS", "chat.py"):
+        assert _get(client, f"/assets/js/{name}").status_code == 404, name
+
+
+def test_a_page_script_already_held_is_not_sent_again(client):
+    first = _get(client, "/assets/js/chat.js")
+    tag = first.headers.get("ETag")
+    assert tag and first.headers.get("Cache-Control") == "no-cache"
+    again = client.get("/assets/js/chat.js", headers={"If-None-Match": tag},
+                       environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert again.status_code == 304 and not again.data

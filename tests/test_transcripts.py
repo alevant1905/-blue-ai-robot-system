@@ -15,6 +15,10 @@ from flask import Flask, render_template_string
 
 from blue import transcripts
 from blue.server.pages.chat import CHAT_HTML
+from blue.server.static import with_scripts
+
+# The page's script lives in blue/server/static/js/chat.js since 2026-12-15.
+CHAT_HTML = with_scripts(CHAT_HTML)
 from test_chat_pipeline import chat, reply_of  # noqa: F401  (fixture)
 
 CID = "3f2b8a1c-6d0e-4b7a-9c51-0a1b2c3d4e5f"

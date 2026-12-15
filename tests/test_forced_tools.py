@@ -1445,6 +1445,8 @@ def test_a_streamed_long_argument_retry_has_room_for_the_call(monkeypatch):
 
 def _draft_text_js():
     from blue.server.pages.chat import CHAT_HTML
+    from blue.server.static import with_scripts
+    CHAT_HTML = with_scripts(CHAT_HTML)
     start = CHAT_HTML.index("function draftText(")
     end = CHAT_HTML.index("function startReplyPreview(")
     return CHAT_HTML[start:end]

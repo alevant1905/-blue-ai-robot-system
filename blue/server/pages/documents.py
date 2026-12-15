@@ -11,7 +11,6 @@ DOCUMENT_MANAGER_HTML = """
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/assets/blue.css">
     <script src="/assets/blue.js" defer></script>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
             --cream: #faf8f4; --paper: #ffffff; --ink: #1a2e1a; --forest: #4a6b4a;
@@ -574,69 +573,7 @@ DOCUMENT_MANAGER_HTML = """
         </div>
     </div>
 
-    <script>
-        const fileInput = document.getElementById('fileInput');
-        const fileNameEl = document.getElementById('fileName');
-        const dropZone = document.getElementById('dropZone');
-        const uploadForm = document.getElementById('uploadForm');
-        const ALLOWED = ['pdf', 'doc', 'docx', 'txt', 'md'];
-
-        fileInput.addEventListener('change', function(e) {
-            fileNameEl.style.color = '#666';
-            fileNameEl.textContent = e.target.files[0] ? e.target.files[0].name : 'No file chosen';
-        });
-
-        uploadForm.addEventListener('submit', function() {
-            const btn = document.getElementById('uploadBtn');
-            btn.disabled = true;
-            btn.textContent = 'Uploading...';
-        });
-
-        // Drag-and-drop: drop a file straight from Explorer without ever
-        // opening the native "Choose File" dialog.
-        function assignDroppedFile(file) {
-            const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-            if (ALLOWED.indexOf(ext) === -1) {
-                fileNameEl.style.color = '#dc3545';
-                fileNameEl.textContent = 'Unsupported file type: .' + ext;
-                return;
-            }
-            const dt = new DataTransfer();
-            dt.items.add(file);
-            fileInput.files = dt.files;
-            fileNameEl.style.color = '#28a745';
-            fileNameEl.textContent = file.name + ' — ready, click "Upload & Index"';
-        }
-
-        function highlight(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            dropZone.classList.add('dragover');
-        }
-        dropZone.addEventListener('dragenter', highlight);
-        dropZone.addEventListener('dragover', highlight);
-        dropZone.addEventListener('dragleave', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!dropZone.contains(e.relatedTarget)) {
-                dropZone.classList.remove('dragover');
-            }
-        });
-        dropZone.addEventListener('drop', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            dropZone.classList.remove('dragover');
-            const files = e.dataTransfer && e.dataTransfer.files;
-            if (files && files.length) {
-                assignDroppedFile(files[0]);
-            }
-        });
-
-        // A file dropped outside the box would otherwise make the browser
-        // navigate away from this page — swallow those stray drops.
-        window.addEventListener('dragover', function(e) { e.preventDefault(); });
-        window.addEventListener('drop', function(e) { e.preventDefault(); });
-    </script>
+    <script src="/assets/js/documents.js"></script>
 </body>
 </html>
 """
