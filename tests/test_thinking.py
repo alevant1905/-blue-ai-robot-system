@@ -404,11 +404,17 @@ def test_a_refused_field_is_dropped_and_the_call_made_again(fresh, monkeypatch, 
 # "low", the three short ones finished in 287-507 characters of reasoning.
 
 THE_27B, THE_35B = "qwen/qwen3.8-27b", "qwen/qwen3.6-35b-a3b"
+# Qwen4 on Basalt, by Basalt's name for it: measured 2026-12-15 on the 27 chat
+# turns that thought on 10-05..10-08, at low, medium and high, 81 of 81
+# answered (bluetools._THINKING_MODELS_DEFAULT).
+QWEN4_ON_BASALT = "Qwen4-35B-A3B NVFP4"
 
 
 @pytest.mark.parametrize("model, effort", [
     (THE_27B, "low"),
     ("Qwen/Qwen3.8-27B", "low"),
+    (QWEN4_ON_BASALT, "low"),
+    ("qwen/qwen4-35b-a3b", "none"),    # another engine's Qwen4: not measured
     (THE_35B, "none"),
     ("google/gemma-4-31b", "none"),
     (None, "none"),                 # not known yet: no thinking either

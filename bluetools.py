@@ -9874,7 +9874,16 @@ def _reasoning_effort_for(thinking) -> str:
 # waiting, so a model not on this list answers without thinking, and so does
 # one not known yet. BLUE_THINKING_MODELS, comma-separated LM Studio model
 # ids, replaces the list ("" for no thinking on any model).
-_THINKING_MODELS_DEFAULT = "qwen/qwen3.8-27b"
+#
+# "Qwen4-35B-A3B NVFP4" is Basalt's name for Qwen4 (blue/model_servers.py).
+# Measured 2026-12-15 by replaying the 27 distinct chat turns that thought on
+# 10-05..10-08 (each with its logged system prompt, tools and max_tokens) at
+# all three efforts: 81 of 81 answered or called a tool, none cut off, none
+# leaked reasoning into the reply. Reasoning tokens: low median 106, max 625;
+# medium max 1,331 (a short turn with 1,986 to spend, 444 left over); high
+# max 1,539 (a document review with 3,584). qwen3.8-27b on the same turns:
+# median 241, max 546. About a second a turn on Basalt, 5.4 s at most.
+_THINKING_MODELS_DEFAULT = "qwen/qwen3.8-27b,Qwen4-35B-A3B NVFP4"
 
 
 def _thinking_models() -> frozenset:
