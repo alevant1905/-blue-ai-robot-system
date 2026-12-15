@@ -55,7 +55,7 @@ _WORK_TOOLS = frozenset({
     "search_documents", "read_document", "web_search", "browse_website",
     "search_scholar", "get_paper", "read_paper", "read_gmail", "send_gmail",
     "reply_gmail", "create_document", "create_note", "update_note",
-    "write_file",
+    "write_file", "read_own_code",
 })
 
 _NAMES = r"(?:blue|hexia|casper|caspar|pico|picoh)"

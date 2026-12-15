@@ -802,6 +802,28 @@ def _tool_who_do_i_know(tool_name, tool_args):
             })
 
 
+def _tool_read_own_code(tool_name, tool_args):
+    """Blue reading his own source, read-only (blue/server/code_reader.py).
+
+    The gate is checked here, at the one place every route to the tool
+    passes: a forced call, one the model chose, one it wrote out as text.
+    Who may read is the chat route's decision for this request; anywhere
+    else (an email reply, a background thread) there is no gate and the
+    answer is no."""
+    from blue.server import code_reader
+
+    refusal = code_reader.permission()
+    if refusal:
+        print(f"   [CODE] read refused: {refusal}")
+        return json.dumps({"success": False, "error": refusal})
+    result = code_reader.run(tool_args)
+    # ascii(): the model's own words, on a console that may be cp1252.
+    target = ascii(str(tool_args.get('path') or tool_args.get('query') or ''))
+    print(f"   [OK] Code read: {tool_args.get('action') or 'auto'} {target} "
+          f"({len(result):,} chars)")
+    return result
+
+
 HANDLERS: Dict[str, Callable[..., Optional[str]]] = {
     "move_head": _tool_move_head,
     "head_eye_color": _tool_head_eye_color,
@@ -857,4 +879,5 @@ HANDLERS: Dict[str, Callable[..., Optional[str]]] = {
     "remember_person": _tool_remember_person,
     "remember_place": _tool_remember_place,
     "who_do_i_know": _tool_who_do_i_know,
+    "read_own_code": _tool_read_own_code,
 }

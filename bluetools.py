@@ -2023,7 +2023,9 @@ _KID_BLOCKED_TOOLS = {"play_music", "control_music", "music_visualizer",
                       "capture_camera", "email_snapshot",
                       # The facts table is Alex's (single owner); the
                       # background extractor already refuses other speakers.
-                      "remember_fact"}
+                      "remember_fact",
+                      # Blue's source names the household; Alex's alone.
+                      "read_own_code"}
 
 
 @app.before_request
@@ -8608,6 +8610,9 @@ def _execute_tool_internal(tool_name: str, tool_args: Dict[str, Any]) -> str:
     — which the chain expressed by running on to the bottom.
     """
     handler = _tool_handlers.HANDLERS.get(tool_name)
+    # A web page, a document or an email in this turn's results: from here
+    # on Blue reads his own code only when Alex's words asked for it.
+    _code_reader.note_tool_ran(tool_name)
     if handler is not None:
         result = handler(tool_name, tool_args)
         if result is not None:
@@ -9464,6 +9469,10 @@ _REFLEX_TOOL_NAMES = {
     # selector, and that is exactly the turn where a silent no-op is worst:
     # the model answers "I have updated my records" having saved nothing.
     "remember_fact",
+    # "why did you answer like that? look at how you do it" reads as
+    # conversation. Offering the schema opens nothing: who may read is
+    # decided per request (blue/server/code_reader.permission).
+    "read_own_code",
 }
 
 
@@ -14782,6 +14791,8 @@ from blue.server import tool_pipeline as _tool_pipeline
 from blue.server import turn_context as _turn_context
 from blue.server import turn_completion as _turn_completion
 from blue.server import tool_handlers as _tool_handlers
+from blue.server import code_reader as _code_reader
+from blue.tool_selector.detectors.code import asks_for_own_code as _asks_for_own_code
 
 
 # ===== J-space (Blue-J — experimental, kept SEPARATE from the household Blue) =====
@@ -16288,6 +16299,16 @@ def chat_completions():
         # text — and the zero-LLM shortcut only fires on short imperatives
         # ("play jazz"), not essays that merely contain a keyword.
         _intent_msg = _intent_text(last_user_msg)
+        # Blue reading his own code (read_own_code): Alex only, and on a turn
+        # carrying web or document text only when his own words asked for it.
+        # This request alone: an email answered, Vilda's iPad or a background
+        # thread never opens it (blue/server/code_reader.py).
+        _code_reader.open_turn(
+            owner=(user_name == _DEFAULT_USER and user_name not in _CHAT_ONLY_USERS),
+            asked=_asks_for_own_code(_intent_msg),
+            outside_text=_code_reader.outside_text_in(
+                messages, research=research_turn, wiki=wiki_turn,
+                intent_text=_intent_text))
         # Resolve deictic document turns before history sanitation. A toxic
         # earlier refusal may be removed below, but its PDF target must survive
         # so "try again" can actually retry the right local file.

@@ -1046,6 +1046,33 @@ RAW_TOOLS = [
             }
         }
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_own_code",
+            "description": (
+                "Read your own source code (the program you run on), read-only. "
+                "Use it when Alex asks how you work in the code or names one of "
+                "your files. action 'list' shows a folder, 'read' shows a file "
+                "or a line range (long files give an outline first), 'search' "
+                "finds a word or name across the code. Paths are relative to "
+                "your code folder, e.g. 'bluetools.py' or 'blue/head.py'. "
+                "Private data (memories, logs, settings, credentials) is never "
+                "shown."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "read", "search"]},
+                    "path": {"type": "string", "description": "File or folder; empty for the top folder."},
+                    "start_line": {"type": "integer", "description": "First line to read."},
+                    "end_line": {"type": "integer", "description": "Last line to read (at most 400 lines a time)."},
+                    "query": {"type": "string", "description": "Text to search for; 'a|b' finds either."}
+                },
+                "required": ["action"]
+            }
+        }
+    },
     # Last on purpose: until 2026-11-16 bluetools appended this schema after
     # building its list, so the model has always seen it at the end.
     {

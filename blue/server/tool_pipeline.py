@@ -1484,7 +1484,21 @@ LOOKUP_TOOLS = frozenset({
     "get_upcoming_reminders", "list_files", "read_file", "get_file_info",
     "search_notes", "get_tasks", "check_timers", "list_contacts",
     "find_contact", "who_do_i_know", "recall_visual_memory",
+    # Who may read is decided in its handler (code_reader.permission), on
+    # this path as on every other.
+    "read_own_code",
 })
+
+# A code read usually wants a second look: a search names the function, the
+# next read shows it. After a pass whose only calls read Blue's code, one
+# more pass offers that tool alone before the answer — and nothing else, so
+# no other tool rides along on code he has just read.
+CODE_TOOL = "read_own_code"
+_CODE_FOLLOWUPS = 1
+_CODE_FOLLOWUP_NOTE = (
+    "[If you need to see more of your code to answer — the function a search "
+    "found, the rest of a range — call read_own_code once more. Otherwise "
+    "answer the user now from what you read.]")
 
 WRITTEN_LOOKUP_GAVE_UP = "I couldn't finish looking that up — want me to try again?"
 
@@ -1683,11 +1697,14 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
     iteration = 0
     _conversational_turn = False
     repairs = _ReplyRepairs()
+    code_followups = _CODE_FOLLOWUPS
+    last_ran = []           # the tools the previous pass ran, in order
     while iteration < max_iterations:
         iteration += 1
         print(f"\n[ITER] Iteration {iteration}")
 
         force_tool = None
+        code_followup = False
 
         # ITERATION 1: Force correct tool based on clear intent
         if iteration == 1:
@@ -1726,6 +1743,13 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
             print(f"   [FORCE-RETRY] {retry_tool} not called — asking once more"
                   + (" without tools" if retry_tool in _OUTWARD_TOOLS
                      else " with tool_choice auto"))
+        # The last pass only read Blue's code: one more read may follow
+        # (search, then the function it found) before he answers.
+        elif (iteration >= 2 and iteration < max_iterations and code_followups
+                and last_ran and all(name == CODE_TOOL for name in last_ran)):
+            code_followups -= 1
+            code_followup = True
+            print("   [CODE] offering one more read of his code before the answer")
         # After iteration 1, force text-only responses (no tools) to avoid
         # extra LLM round-trips — UNLESS we'bt.re retrying a hallucinated action,
         # in which case the whole point is to actually call the tool.
@@ -1770,6 +1794,19 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                 on_token=on_token,
                 force_choice="auto",
                 thinking=THINK_OFF if thinking else None,
+            )
+        elif code_followup:
+            # read_own_code alone, and words are a fair answer: this call is
+            # the reply when the model has read enough.
+            _offered = True
+            response = bt.call_lm_studio(
+                conversation_messages,
+                include_tools=True,
+                force_tool=CODE_TOOL,
+                iteration=iteration,
+                on_token=on_token,
+                force_choice="auto",
+                thinking=thinking,
             )
         else:
             _include_tools = _offered = not (_identity_kind and not force_tool)
@@ -1850,8 +1887,10 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
         conversation_messages.append(assistant_message)
 
         read_library = False
+        last_ran = []
         for tool_call in tool_calls:
             function_name = tool_call["function"]["name"]
+            last_ran.append(function_name)
             try:
                 function_args = json.loads(tool_call["function"]["arguments"] or "{}")
             except (ValueError, TypeError) as exc:
@@ -1894,7 +1933,11 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                 except Exception:
                     _swallowed()
 
-        if iteration == 1:
+        if (iteration == 1 and code_followups and iteration < max_iterations - 1
+                and last_ran and all(name == CODE_TOOL for name in last_ran)):
+            conversation_messages.append({"role": "user",
+                                          "content": _CODE_FOLLOWUP_NOTE})
+        elif iteration == 1:
             # A read the model asked for ("isnt there another reading too?",
             # 10120) is credited as the fast path's is.
             credit = (" " + source_credit_note(

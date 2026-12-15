@@ -22,6 +22,7 @@ from .detectors import (
     MemoryDetector,
     WeatherDetector,
     CalendarDetector,
+    CodeDetector,
     ContactsDetector,
     NotesDetector,
     TimersDetector,
@@ -68,6 +69,10 @@ class ImprovedToolSelector:
 
         # Contacts now has real handlers (add/list/find_contact).
         self.registry.register('contacts', ContactsDetector(), enabled=True)
+
+        # Blue reading his own source (read_own_code). Who may use it is
+        # decided at run time (blue/server/code_reader.permission).
+        self.registry.register('code', CodeDetector(), enabled=True)
 
         # Disabled: these detectors return tool names with no handler implemented
         # self.registry.register('automation', AutomationDetector(), enabled=True)
