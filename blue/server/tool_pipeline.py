@@ -30,6 +30,8 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import bluetools as bt
+from blue_relative_days import (ReminderPick, clock, names_reminder_time,
+                                reminder_pick, reminder_when)
 from blue_reply_text import (has_tool_markup, reads_as_deliberation,
                              strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
@@ -443,6 +445,15 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
         # actually goes out, not just the words "email sent". Falls
         # through to the iteration loop with the right pending tool.
         hallucinated_tool = bt.detect_hallucinated_action(content)
+        # A reminder is run for a claim only when the user's own words asked
+        # for one ("what's the weather? and remind me to take an umbrella"):
+        # an email or a page read out can say "Reminder set" too, and "any new
+        # email about my dentist appointment?" asks for none
+        # (calendar.asks_for_reminder).
+        if (hallucinated_tool == "create_reminder"
+                and not bt._user_requested_action(hallucinated_tool,
+                                                  last_user_message)):
+            hallucinated_tool = None
         if hallucinated_tool and hallucinated_tool != improved_force_tool:
             # email_snapshot already captured AND mailed the photo: "I've
             # sent you the picture" / "I snapped a photo" is the truth.
@@ -509,8 +520,10 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                 "content": (
                     f"You said you performed that action, but you didn't "
                     f"actually call any tool. Use the {hallucinated_tool} "
-                    f"tool now to actually do it — extract the recipient, "
-                    f"subject, and body from this conversation."
+                    f"tool now to actually do it — extract "
+                    + _CLAIM_DETAILS.get(hallucinated_tool,
+                                         "the recipient, subject, and body")
+                    + " from this conversation."
                 ),
             })
             pending_force_tool = hallucinated_tool
@@ -540,7 +553,9 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
 # arguments from the selector there was nothing to run instead, so the words
 # went out. Now they never do:
 #   create_reminder  a plain "remind me to X" with no time in it is set for
-#                    about an hour from now and the time is said (Alex's
+#                    the time Python picked (blue_relative_days.reminder_pick:
+#                    half an hour before the class being talked about, else
+#                    about an hour from now) and the time is said (Alex's
 #                    default: pick and state a time); a request that names
 #                    nothing to remind about gets one short question. A time,
 #                    or a "that" from the turn before, goes to the retry.
@@ -787,36 +802,10 @@ _BARE_REMINDER_RE = re.compile(
     r"(?:\s+(?:about|of|to do|for)?\s*something)?"
     r"(?:\s+(?:please|for me))?[\s.!?]*$",
     re.I)
-# Any hint of when, and any word that could anchor one. Then the time is the
-# user's to give and is not picked here (Phase 3's U16 will anchor reminders
-# to classes); the retry gets the message instead. Deliberately wide: a miss
-# sets "take my meds at nine" for 3:15 PM (review of c41250f), while a false
-# hit only costs the retry — "turn on the porch light" goes to the model, as
-# every reminder did before c41250f.
-_REMINDER_TIME_CUE_RE = re.compile(
-    r"\d"
-    # a clock in words: "at nine", "four thirty", "half past", "five o'clock",
-    # "this pm"
-    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
-    r"|fifteen|twenty|thirty|forty|fifty|half|quarter|o['’]?clock|[ap]\.?m"
-    # a day or a date, misspelt too ("tomorow", "tmr")
-    r"|today|tonight|tonite|2nite|tomm?orr?ow|tmrw?|2morr?ow|2moro|noon|midnight"
-    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
-    r"|mon|tues?|wed|thu|thurs?|fri|sat|sun|weekend"
-    r"|january|february|march|april|may|june|july|august|september|october"
-    r"|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
-    # a part of the day, a meal, a class, a deadline
-    r"|morning|afternoon|evening|night|overnight|eod|eow|eom|cob|first thing"
-    r"|end of|breakfast|brunch|lunch(?:time)?|dinner(?:time)?|supper|bedtime"
-    r"|class(?:es)?|lecture|seminar|meeting|office hours|semester|term"
-    r"|holidays?|vacation|christmas|thanksgiving|easter"
-    # a word that anchors one: "at lunch", "by Friday", "in March", "on the
-    # way home", "next time", "this pm", "in a few", "after work"
-    r"|at|by|around|till|til|until|before|after|on|in|during|within|from|past"
-    r"|next|this|later|soon|asap|shortly|when|whenever|while|once|every"
-    r"|daily|weekly|monthly|minutes?|mins?|hours?|hrs?|days?|weeks?|months?"
-    r"|years?|a (?:bit|while|moment|sec|second))\b",
-    re.I)
+# Any hint of when, and any word that could anchor one: then the time is the
+# user's to give and is not picked, and the retry gets the message instead.
+# The same test decides whether _pin_reminder_time picks one for the forced
+# call, so the two never disagree (blue_relative_days.names_reminder_time).
 _VAGUE_REMINDER_WORDS = {
     "it", "that", "this", "them", "those", "these", "something", "stuff",
     "thing", "things", "so", "do", "the", "a", "an", "to", "about", "me", "of",
@@ -850,7 +839,7 @@ def _reminder_ask(user_text: str):
     or it leans on the conversation ("remind me about that").
     """
     text = (user_text or "").strip()
-    if not text or "\n" in text or _REMINDER_TIME_CUE_RE.search(text):
+    if not text or "\n" in text or names_reminder_time(text):
         return None
     if _BARE_REMINDER_RE.match(text):
         return ("", "")
@@ -879,28 +868,19 @@ def _reminder_ask(user_text: str):
     return ("about" if connector == "for" else connector, title)
 
 
-def _default_reminder_time(now: datetime) -> datetime:
-    """About an hour from now, rounded up to the next quarter hour. One that
-    lands overnight (10 PM to 7 AM) moves to 9 AM instead."""
-    t = now + timedelta(hours=1)
-    if t.minute % 15 or t.second or t.microsecond:
-        t += timedelta(minutes=15 - t.minute % 15)
-    t = t.replace(second=0, microsecond=0)
-    if t.hour >= 22:
-        t = (t + timedelta(days=1)).replace(hour=9, minute=0)
-    elif t.hour < 7:
-        t = t.replace(hour=9, minute=0)
-    return t
-
-
 def _reminder_fallback(user_text: str, user_name: str,
-                       now: Optional[datetime] = None) -> Optional[str]:
+                       now: Optional[datetime] = None, *,
+                       pick: Optional[ReminderPick] = None) -> Optional[str]:
     """The reply for a forced create_reminder that wrote words instead.
 
-    Sets the reminder at a picked time and says when, or asks the one
-    question; None leaves the turn to the retry. Python picks the time and
-    reads the day back from the tool's result: the model does no calendar
-    math here.
+    Sets the reminder at the picked time and says when, or asks the one
+    question; None leaves the turn to the retry. `pick` is the time
+    process_with_tools picked and told the model (bluetools.
+    _pin_reminder_time), half an hour before a class being talked about;
+    without one it is about an hour from now, unless the request names a
+    class that isn't later today ("…to class" on a Saturday): then the time
+    is the user's, and the retry asks. Python picks the time and reads the
+    day back from the tool's result: the model does no calendar math.
     """
     ask = _reminder_ask(user_text)
     if ask is None:
@@ -910,10 +890,13 @@ def _reminder_fallback(user_text: str, user_name: str,
         print("   [FORCE] create_reminder: nothing to remind about — asking")
         return _REMINDER_QUESTION
     now = now or datetime.now()
-    at = _default_reminder_time(now)
-    when = f"{'today' if at.date() == now.date() else 'tomorrow'} at {at:%H:%M}"
+    if pick is None or pick.at <= now:
+        pick = reminder_pick([user_text], now)
+    if pick is None:
+        return None
     args = {"user_name": user_name or "Alex",
-            "title": title[0].upper() + title[1:], "when": when}
+            "title": title[0].upper() + title[1:],
+            "when": reminder_when(pick.at, now)}
     print(f"   [FORCE] create_reminder with a picked time (none was given): {args}")
     raw = bt.execute_tool("create_reminder", args)
     try:
@@ -927,27 +910,56 @@ def _reminder_fallback(user_text: str, user_name: str,
     if set_for is None:
         return ("I tried to set that reminder but it didn't save; say it again "
                 "with a time and I'll try once more.")
-    clock = set_for.strftime("%I:%M %p").lstrip("0")
     date = f"{set_for:%A}, {set_for:%B} {set_for.day}"
     days = (set_for.date() - now.date()).days
     day = {0: f"today ({date})", 1: f"tomorrow ({date})"}.get(days, f"on {date}")
-    return (f"Done — I'll remind you at {clock} {day} {connector} "
+    # "…at 11:00 AM today (Friday, September 25), half an hour before DH399,
+    # to bring the extension cord": why that time, when it was a class's.
+    ahead = ""
+    if pick.event and pick.starts is not None and set_for == pick.at:
+        ahead = (f", half an hour before {pick.event},"
+                 if pick.starts - set_for == timedelta(minutes=30)
+                 else f", before {pick.event} at {clock(pick.starts)},")
+    return (f"Done — I'll remind you at {clock(set_for)} {day}{ahead} {connector} "
             f"{_second_person(title)}; say if you'd like a different time.")
 
 
+def _reminder_day_now(args, pick: Optional[ReminderPick],
+                      now: Optional[datetime] = None):
+    """A create_reminder call's arguments, with the picked time's day word
+    worked out again when the call runs.
+
+    The model is told when="tomorrow at 9:00 AM" for a pick made at 11:59 PM;
+    a call that runs after midnight would set it for the day after. Only a
+    `when` that is the note's, as it read the day before, is changed. The
+    fallback works its own day word out when it runs (_reminder_fallback).
+    """
+    when = args.get("when") if isinstance(args, dict) else None
+    if pick is None or not isinstance(when, str):
+        return args
+    now = now or datetime.now()
+    told = reminder_when(pick.at, now - timedelta(days=1))
+    current = reminder_when(pick.at, now)
+    if when.strip().lower() != told.lower() or current == told:
+        return args
+    print(f"   [REMINDER] the day turned since the pick: {told!r} -> {current!r}")
+    return {**args, "when": current}
+
+
 def _forced_call_failed(response, tool, repairs, conversation_messages,
-                        user_text, user_name):
+                        user_text, user_name, *, reminder_pick=None):
     """A forced call wrote words and the selector supplied no arguments.
 
     Returns (retry, pending) like _judge_untooled_reply. The words are never
     the reply: they are not even kept in the conversation for the retry,
-    which would only continue them.
+    which would only continue them. `reminder_pick` is the time picked for a
+    reminder asked for with none (bluetools._pin_reminder_time).
     """
     content = response["choices"][0]["message"].get("content") or ""
     print(f"   [FORCE] {tool} came back as {len(content)} chars of text — "
           f"not shipping it")
     if tool == "create_reminder":
-        reply = _reminder_fallback(user_text, user_name)
+        reply = _reminder_fallback(user_text, user_name, pick=reminder_pick)
         if reply is not None:
             _replace_reply(response, reply)
             return False, None
@@ -998,11 +1010,79 @@ class _ReplyRepairs:
         self.retried_tool = None
 
 
+# What a claimed action's forced call takes from the conversation.
+_CLAIM_DETAILS = {"create_reminder": "what to remind about and when"}
+
+# Blue offering to set a reminder ("Want me to set a reminder for 9?", "I can
+# remind you at 3", "Would you like a reminder?"), or asking when or what to
+# remind ("What time should I remind you?"). A short answer to it ("before
+# class", "yes", "make it 3") asks for that reminder. Not any question with a
+# reminder in it: after "Did the reminder I set go off on time?", "yes it
+# did" asked for nothing (review of c21427e).
+_SETS_A_REMINDER = (r"(?:remind\b|(?:set|add|make)\b[^.!?]{0,12}?\breminder\b"
+                    r"|reminder\s+for\b)")
+_REMINDER_OFFER_RE = re.compile(
+    r"\b(?:want me to|should i|shall i|would you like me to|do you want me to"
+    r"|i can|i could|happy to|glad to|let me know if you(?:['’]d| would) like"
+    r"(?: me)? to)\b[^.!?]{0,40}?\b" + _SETS_A_REMINDER
+    + r"|\b(?:want|like|need)\s+(?:a|an)\s+(?:quick\s+)?reminder\b", re.I)
+_REMINDER_ASKED_RE = re.compile(
+    r"\b(?:when|what|what time|what day|which day|how (?:long|soon|early))\b"
+    r"[^.!?]{0,40}?\b" + _SETS_A_REMINDER, re.I)
+_DECLINED_RE = re.compile(
+    r"^\W*(?:no|nope|nah|not now|never ?mind|don['’]?t|do not|skip|forget"
+    r"|cancel|stop)\b", re.I)
+# An answer that leaves it open: "maybe, I'll let you know".
+_UNDECIDED_RE = re.compile(
+    r"\b(?:let you know|not sure|let me (?:think|check|see)|we['’]?ll see"
+    r"|hold off|not (?:yet|now|today)|i['’]?m good|all good|no need"
+    r"|don['’]?t bother|no thanks)\b", re.I)
+_MAYBE_RE = re.compile(r"^\W*(?:maybe|perhaps|possibly)\b", re.I)
+
+
+def _offers_a_reminder(sentence: str) -> bool:
+    return bool(_REMINDER_OFFER_RE.search(sentence)
+                or (sentence.rstrip().endswith("?")
+                    and _REMINDER_ASKED_RE.search(sentence)))
+
+
+def _reply_before_turn(conversation_messages, live_text) -> str:
+    """Blue's words just before the user's live message, "" when none."""
+    key = (live_text or "").strip()[:200]
+    seen_live = False
+    for message in reversed(conversation_messages):
+        role, content = message.get("role"), message.get("content")
+        if not seen_live:
+            seen_live = (role == "user" and isinstance(content, str)
+                         and bool(key) and key in content)
+            continue
+        if role == "assistant" and isinstance(content, str) and content.strip():
+            return content
+        if role == "user":
+            return ""
+    return ""
+
+
+def _answers_a_reminder_offer(conversation_messages, last_user_message) -> bool:
+    """Is the live message a short answer to Blue's own reminder question or
+    offer? Not a refusal ("no thanks", "never mind") or an answer that leaves
+    it open ("maybe, I'll let you know")."""
+    text = bt._intent_text(last_user_message if isinstance(last_user_message, str)
+                           else "").strip()
+    if (not text or len(text.split()) > 12 or _DECLINED_RE.match(text)
+            or _UNDECIDED_RE.search(text)
+            or (_MAYBE_RE.match(text) and not names_reminder_time(text))):
+        return False
+    before = _reply_before_turn(conversation_messages, text)
+    return any(_offers_a_reminder(s)
+               for s in re.split(r"(?<=[.!?])\s+", before))
+
+
 def _judge_untooled_reply(response, assistant_message, repairs, *,
                           iteration, force_tool, conversation_messages,
                           improved_force_tool, improved_tool_args,
                           _detect_msg, last_user_message, user_name,
-                          tools_offered=True):
+                          tools_offered=True, reminder_pick=None):
     """Decide what to do with a reply the model gave without calling a tool.
 
     Returns (retry, pending_force_tool). retry True means go round again,
@@ -1010,7 +1090,8 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
 
     `tools_offered` is False when this pass offered no tools (a question
     about Blue himself, the retry after a forced send): a call written out
-    as text then runs nothing here.
+    as text then runs nothing here. `reminder_pick` is the time picked for a
+    reminder asked for with none (bluetools._pin_reminder_time).
 
     `conversation_messages` and `repairs` are appended to and set in place,
     and `response` may be edited before it is accepted.
@@ -1062,7 +1143,7 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
                     response, correct_tool, repairs, conversation_messages,
                     bt._intent_text(last_user_message
                                     if isinstance(last_user_message, str) else ""),
-                    user_name)
+                    user_name, reminder_pick=reminder_pick)
         else:
             print(f"   [RETRY] Direct-executing {correct_tool} with extracted params")
             tool_result = bt.execute_tool(correct_tool, tool_args)
@@ -1278,8 +1359,13 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
         # only right when the user actually asked for one. A claim
         # nobody asked for ("I sent the introduction email to the
         # class", 2026-07-09) must be regenerated, and if the model
-        # insists, scrubbed — NEVER executed.
-        if not bt._user_requested_action(hallucinated_tool, last_user_message):
+        # insists, scrubbed — NEVER executed. A reminder may have been
+        # asked for a turn earlier: "before class", answering "When
+        # should I remind you?", has no reminder word of its own.
+        if not (bt._user_requested_action(hallucinated_tool, last_user_message)
+                or (hallucinated_tool == "create_reminder"
+                    and _answers_a_reminder_offer(conversation_messages,
+                                                  last_user_message))):
             if repairs.phantom_claim:
                 print(f"   [WARN] AI still claiming {hallucinated_tool} nobody asked for — scrubbing the claim")
                 cleaned = bt._scrub_action_claim_sentences(content, hallucinated_tool)
@@ -1310,8 +1396,10 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
             "content": (
                 f"Wait — you said you performed that action, but you "
                 f"didn't actually call any tool. Use the {hallucinated_tool} "
-                f"tool now to actually do it. Get the recipient, subject, "
-                f"and body from the recent conversation."
+                f"tool now to actually do it. Get "
+                + _CLAIM_DETAILS.get(hallucinated_tool,
+                                     "the recipient, subject, and body")
+                + " from the recent conversation."
             ),
         })
         pending = hallucinated_tool
@@ -1567,7 +1655,7 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                   improved_force_tool, improved_tool_args, is_greeting,
                   last_user_message, max_iterations, on_token, user_name,
                   pending_force_tool=None, *, thinking=None, reply_cap=None,
-                  spoken=False):
+                  spoken=False, reminder_pick=None):
     """Offer the tools, run what the model asks for, then make it answer.
 
     `thinking` is the turn's decision, passed to every call of the loop.
@@ -1579,6 +1667,10 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
     (blue/server/reply_budget.py). It goes to the first call when no tool is
     forced — the one that answers the message itself. After a tool has run,
     the answer is what the tool brought back, and a retry is a repair.
+
+    `reminder_pick` is the time picked for a forced create_reminder whose
+    request named none (bluetools._pin_reminder_time): the fallback sets it
+    if the forced call writes words instead.
 
     Returns a finished response, or None if the loop ran out of iterations
     without producing one (the caller supplies the fallback, as before).
@@ -1730,7 +1822,8 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                 _detect_msg=_detect_msg,
                 last_user_message=last_user_message,
                 user_name=user_name,
-                tools_offered=_offered)
+                tools_offered=_offered,
+                reminder_pick=reminder_pick)
             if retry:
                 continue
             return response
@@ -1769,6 +1862,8 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                         "The call's arguments were not valid JSON; nothing was run."}),
                 })
                 continue
+            if function_name == "create_reminder":
+                function_args = _reminder_day_now(function_args, reminder_pick)
             tool_result = bt.execute_tool(function_name, function_args)
             conversation_messages.append({
                 "role": "tool",

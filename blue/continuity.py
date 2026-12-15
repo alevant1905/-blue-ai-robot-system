@@ -508,6 +508,13 @@ class ContinuityStore:
             }
             return result.rowcount == 1, state
 
+    def get_meta(self, key: str) -> Optional[str]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (str(key),)
+            ).fetchone()
+        return row["value"] if row else None
+
     def get_drives(self) -> Dict[str, float]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT name, value FROM drives").fetchall()
@@ -562,8 +569,12 @@ class ContinuityStore:
         valence: float = 0.0,
         parent_id: Optional[str] = None,
         provenance: str = "",
+        meta: Optional[Dict[str, str]] = None,
     ) -> Tuple[bool, Dict[str, Any], Dict[str, float], Optional[Dict[str, Any]]]:
-        """Commit all derived reflection state as one reset-safe transaction."""
+        """Commit all derived reflection state as one reset-safe transaction.
+
+        `meta`: key/value rows written with it (and only if it commits), such
+        as the day each FOCUS and NEXT EXPECTATION line was written."""
         clean_workspace = _clip(workspace_content, 6000)
         if not clean_workspace:
             return False, self.get_workspace(), self.get_drives(), None
@@ -592,6 +603,11 @@ class ContinuityStore:
             drives = self._apply_drive_deltas_conn(
                 conn, drive_deltas, elapsed_hours
             )
+            for key, value in (meta or {}).items():
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                    (str(key), str(value)),
+                )
             details = dict(episode_details or {})
             details["drive_deltas"] = _json_object(drive_deltas)
             details["drives_after"] = drives

@@ -802,7 +802,7 @@ class ConversationState:
 # window could correct the tool another window had just used, and the
 # no-repeat filter dropped sentences Blue had said to someone else entirely
 # (Hexia to Vilda, say) from a reply to Alex.
-_CONVERSATION_STATES: "OrderedDict[tuple, ConversationState]" = None
+_CONVERSATION_STATES: Optional[Dict[tuple, ConversationState]] = None  # an OrderedDict
 _CONVERSATION_STATES_MAX = 64
 _CONVERSATION_STATES_LOCK = threading.Lock()
 
@@ -1617,10 +1617,14 @@ from blue.tool_selector import (
     ImprovedToolSelector,
     integrate_with_existing_system,
 )
+from blue.tool_selector.detectors.calendar import asks_for_reminder
 from blue.tool_selector.detectors.gmail import asks_to_send_mail
 from blue.utils import strip_conversational_filler, strip_pasted_block
 from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
+from blue_relative_days import (asked_date_lines, date_distance, long_date,
+                                names_reminder_time, reminder_note,
+                                reminder_pick, short_date, time_until_words)
 
 # Direct Ohbot-family head control (this branch only — replaces the Ohbot app
 # for the head). The module is defensive: if a library isn't installed or a
@@ -9993,6 +9997,12 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
                 if claimed in ("email_snapshot", "send_gmail", "reply_gmail",
                                "capture_camera") and "email_snapshot" in executed:
                     claimed = None
+                # A reminder claim is forced only when the mail asked for
+                # one: the claim pattern is new (U16), and a reply that
+                # merely says a reminder is set must not create one.
+                if claimed == "create_reminder" and not _user_requested_action(
+                        claimed, f"{subject}\n{body}"):
+                    claimed = None
                 tool_exists = any(
                     (t.get('function', {}) or {}).get('name') == claimed
                     for t in (tools_payload or [])
@@ -10975,6 +10985,27 @@ _ACTION_CLAIM_PATTERNS = {
         r")",
         re.IGNORECASE,
     ),
+    # "Reminder set for today at 11:00 AM", "I've set a reminder for 9" with
+    # nothing called. Asked "when?" first, the answer turn claimed the
+    # reminder with no call 12 times in 12 (2026-09-25 replays), and nothing
+    # here knew a reminder. Only the forms that say it was just done: "I've
+    # set a reminder", and "Reminder set" opening a sentence or after
+    # "Done —". Not one already in the calendar described ("You've got a
+    # reminder set for 9", "your reminder is set for Friday"), a hedge
+    # ("once the reminder is set"), "No reminder set yet" or an offer.
+    # Last: the first claim found is the one judged, and a reminder claim is
+    # forced only when asked for. Ahead of the others, "I can see you at your
+    # desk. Reminder set for 3." was judged as a reminder and the camera
+    # claim went unchecked (review of c21427e).
+    "create_reminder": re.compile(
+        r"\bi(?:['’]ve| have)\s+(?:just\s+|already\s+|now\s+|also\s+"
+        r"|gone ahead and\s+)?(?:set|created|added|scheduled|saved|booked)\s+"
+        r"(?:a|the|that|this|you a|your|a quick)\s+reminder\b"
+        r"|(?:^|[.!?:;—–-]\s*|\b(?:done|ok(?:ay)?|got it|sure|great|perfect"
+        r"|all set|alright)\b[,!.]?\s+)(?:\*\*)?reminders?(?:['’]s| is| has been)?"
+        r"\s+(?:now\s+|all\s+)?(?:set|created|scheduled|added|saved|booked)\b",
+        re.IGNORECASE | re.MULTILINE,
+    ),
 }
 
 
@@ -10999,13 +11030,15 @@ def detect_hallucinated_action(response: str) -> str | None:
 # regenerated or scrubbed, never executed.
 # Mail is judged by the email detector's own test of a request addressed to
 # Blue (blue/tool_selector/detectors/gmail.asks_to_send_mail), not by these:
-# "email" inside "emails them a digest" made a remark a request to send.
+# "email" inside "emails them a digest" made a remark a request to send. A
+# reminder the same way (calendar.asks_for_reminder): with these words, "event"
+# inside "eventually" and "appointment" in "any new email about my dentist
+# appointment?" turned a claimed reminder into a real one, and so did "don't
+# remind me" and "remind me of those ideas" (review of c21427e).
 _MAIL_CLAIM_TOOLS = frozenset({"send_gmail", "reply_gmail", "email_snapshot"})
 _ACTION_REQUEST_WORDS = {
     "capture_camera": ("photo", "picture", "camera", "snapshot", "look", "see",
                        "capture", "pic", "watch"),
-    "create_reminder": ("remind", "reminder", "timer", "alarm", "schedule",
-                        "calendar", "appointment", "event", "book"),
     "create_note": ("note", "write down", "jot", "save", "remember this"),
     # Lights and music had no entry, so any sentence that read as a claim was
     # forced through as if asked for. Nobody mentioned a light when "the
@@ -11077,6 +11110,8 @@ def _user_requested_action(tool_name: str, user_text: str) -> bool:
     t = _intent_text(user_text or "").lower()
     if tool_name in _MAIL_CLAIM_TOOLS:
         return asks_to_send_mail(t)
+    if tool_name == "create_reminder":
+        return asks_for_reminder(t)
     words = _ACTION_REQUEST_WORDS.get(tool_name)
     if not words:
         return True
@@ -12716,20 +12751,7 @@ def _mentioned_date_intervals(text: str, today=None) -> List[str]:
         if target in seen:
             continue
         seen.add(target)
-        days = (target - today).days
-        pretty = f"{target.strftime('%A, %B')} {target.day}, {target.year}"
-        if days == 0:
-            lines.append(f"{pretty} is TODAY.")
-            continue
-        weeks, spare = divmod(abs(days), 7)
-        span = f"{abs(days)} day{'s' if abs(days) != 1 else ''}"
-        if weeks:
-            span += (f" ({weeks} week{'s' if weeks != 1 else ''}"
-                     + (f" and {spare} day{'s' if spare != 1 else ''}"
-                        if spare else "") + ")")
-        lines.append(
-            f"{pretty} is {span} "
-            + ("from today" if days > 0 else "ago") + ".")
+        lines.append(f"{long_date(target)} is {date_distance(target, today)}.")
         if len(lines) >= 6:
             break
     return lines
@@ -12745,7 +12767,19 @@ def _build_now_block(user_text: str = "") -> str:
 
     `user_text` (this turn's message) additionally gets any calendar date it
     names resolved to a distance in days/weeks, because the model gets that
-    arithmetic wrong on its own.
+    arithmetic wrong on its own; and when it asks for day arithmetic ("how
+    many days until Friday?", "what day is the 28th?", "how long until
+    Halloween?"), the days it names are worked out too
+    (blue_relative_days.asked_date_lines).
+
+    The resolutions are for the NEW message only. "Resolve any relative time
+    phrase in chat history against THIS date" said the opposite of what is
+    true: a "tomorrow" said yesterday means today. With that sentence, asked
+    "anything happening tomorrow?" on a Friday, the earlier model put
+    Thursday night's "I'll explain how you work tomorrow" on Saturday (2 of
+    5); with the day words in old lines written out as dates and this
+    sentence, 0 of 13 (2026-09-25 replays). qwen3.8-27b got that probe right
+    either way (0 of 2 before, 0 of 3 after, 2026-10-06).
     """
     from datetime import datetime, timedelta
     now = datetime.now()
@@ -12753,7 +12787,8 @@ def _build_now_block(user_text: str = "") -> str:
     today_d = now.date()
     date_str = f"{today_d.strftime('%A, %B')} {today_d.day}, {today_d.year}"
     time_str = now.strftime("%I:%M %p").lstrip("0")
-    intervals = _mentioned_date_intervals(user_text, today_d)
+    intervals = (_mentioned_date_intervals(user_text, today_d)
+                 + asked_date_lines(user_text, today_d))
     interval_section = ""
     if intervals:
         interval_section = (
@@ -12768,14 +12803,17 @@ def _build_now_block(user_text: str = "") -> str:
         f"When the user says \"today\" they mean {today_d.isoformat()}, "
         f"\"tomorrow\" means {(today_d + timedelta(days=1)).isoformat()}, "
         f"\"yesterday\" was {(today_d - timedelta(days=1)).isoformat()}. "
-        "Resolve any relative time phrase in chat history against THIS date, "
-        "not the date the message was originally said.\n"
+        "Those resolutions are for the user's NEW message only. A relative "
+        "word in anything said or written earlier (chat history, memories, "
+        "your workspace) counts from when it was said: \"tomorrow\" said "
+        "yesterday means today.\n"
         + interval_section +
         "</now>"
     )
 
 
-def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
+def _build_upcoming_schedule_block(hours_ahead: int = 168,
+                                   now=None) -> str:  # now: a datetime
     """List unfinished reminders due in the next `hours_ahead` hours.
 
     Injected on every turn so Blue can answer "what's on my schedule?" /
@@ -12785,14 +12823,16 @@ def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
     "tomorrow" (a meeting tomorrow afternoon is >24h away if asked at noon),
     which made Blue wrongly report a clear day. If the enhanced reminders
     module isn't loaded or the DB read fails, return an empty string — silent
-    degradation, never break the system prompt.
+    degradation, never break the system prompt. `now` (naive local) is the
+    clock, for tests.
     """
     if not globals().get("ENHANCED_TOOLS_AVAILABLE", False):
         return ""
     try:
         from datetime import datetime, timedelta
         from blue_tools_enhanced import occurrences_in_window
-        now = datetime.now()
+        if now is None:
+            now = datetime.now()
         cutoff = now + timedelta(hours=hours_ahead)
         # occurrences_in_window expands recurring events and carries end
         # times, so a standing class shows up with its full time range.
@@ -12814,26 +12854,26 @@ def _build_upcoming_schedule_block(hours_ahead: int = 168) -> str:
     lines = []
     for o in occs:
         when = o["start"]
-        delta = when - now
-        mins = int(delta.total_seconds() // 60)
-        if mins < 60:
-            rel = f"in {mins} min" if mins > 0 else "now"
-        elif mins < 60 * 24:
-            hrs = mins / 60
-            rel = f"in {hrs:.1f} hrs"
-        else:
-            rel = f"in {mins // (60*24)}d {(mins % (60*24)) // 60}h"
+        # Plain words, never "(in 1d 1h)": with "tomorrow at 10:00 AM-12:50
+        # PM (in 1d 1h)" in the prompt at 8:23, Blue twice said DH201 was
+        # "coming up in about an hour and a half" (2026-10-06 harness,
+        # corrections_flow). Replayed, that turn stated a wrong distance in
+        # 1 of 2 samples; as "about a day from now (26 hours)", 0 of 3
+        # (time_until_words). Tomorrow carries its date, so "tomorrow" in
+        # this block can't be read against another day.
+        rel = time_until_words(when, now)
         day_label = (
             "today" if when.date() == today_d
-            else "tomorrow" if when.date() == today_d + timedelta(days=1)
-            else when.strftime("%a %b ") + str(when.day)
+            else f"tomorrow ({short_date(when.date(), today_d)})"
+            if when.date() == today_d + timedelta(days=1)
+            else short_date(when.date(), today_d)
         )
         clock = when.strftime("%I:%M %p").lstrip("0")
         if o["end"]:
             clock += "-" + o["end"].strftime("%I:%M %p").lstrip("0")
         tag = " (weekly)" if o["recurring"] else ""
         lines.append(
-            f"- {day_label} at {clock} ({rel}) — {o['user_name']}: "
+            f"- {day_label} at {clock}, {rel} — {o['user_name']}: "
             f"{o['title']}{tag}"
         )
 
@@ -15097,6 +15137,78 @@ def _pin_short_turn_note(conversation_messages, note) -> None:
         return
 
 
+# The notes _chat_system_message ends the system message on. A note written
+# once the turn's tool is known goes in ahead of them, so the closing note
+# (STYLE, or SPOKEN REPLY) is still the last thing the model reads.
+_TAIL_NOTE_MARKERS = ("\nLANGUAGE:", "\nSTYLE:", "\nHEARD, NOT TYPED",
+                      "\nSPOKEN REPLY:")
+
+
+def _insert_before_tail_notes(system_text: str, note: str) -> str:
+    """`note` ("\\nNAME: …\\n") just ahead of the system message's tail notes,
+    or at its end when it has none."""
+    found = [p for p in (system_text.rfind(m) for m in _TAIL_NOTE_MARKERS)
+             if p >= 0]
+    if not found:
+        return system_text.rstrip() + "\n" + note
+    at = min(found)
+    return system_text[:at] + note + system_text[at:]
+
+
+def _reminder_occurrences(now) -> list:
+    """The calendar from `now` to the end of the day, for a picked reminder
+    time; [] when the calendar can't be read."""
+    if not globals().get("ENHANCED_TOOLS_AVAILABLE", False):
+        return []
+    try:
+        from datetime import datetime
+        from blue_tools_enhanced import occurrences_in_window
+        return occurrences_in_window(
+            now, datetime.combine(now.date(), datetime.max.time()))
+    except Exception as e:
+        log.warning(f"[REMINDER] could not read today's calendar: {e}")
+        return []
+
+
+def _pin_reminder_time(conversation_messages, messages, user_name, now=None):
+    """A forced create_reminder whose request names no time gets one picked
+    in Python, and the model is told which (blue_relative_days.reminder_pick).
+
+    "can you remind me to bring the extension cord", forced and left to the
+    model, was set for "tomorrow, Saturday September 26 at 10am" (2026-09-25)
+    or answered with a question ("when do you want the nudge?", 2026-10-06).
+    With the time in the system message, 6 of 6 replayed calls used it. The
+    note goes ahead of the tail notes, and the turn's system message is kept
+    again with it in, so a guard's regeneration reads the same one. Returns
+    the ReminderPick, which the fallback for a forced call that wrote words
+    also uses, or None when the request names a time, a class that isn't
+    later today, or nothing to remind about ("set a reminder": the fallback
+    asks what and when, and a note saying when would only invite a made-up
+    title)."""
+    from datetime import datetime
+    now = now or datetime.now()
+    texts = [_intent_text(_get_text_content(m)) for m in messages
+             if m.get("role") == "user"][-3:]
+    speaker = (user_name or "Alex").strip() or "Alex"
+    # A request that names a time needs no calendar read.
+    if not texts or names_reminder_time(texts[-1]):
+        return None
+    if _tool_pipeline._reminder_ask(texts[-1]) == ("", ""):
+        return None
+    pick = reminder_pick(texts, now, _reminder_occurrences(now), speaker)
+    if pick is None:
+        return None
+    head = conversation_messages[0] if conversation_messages else None
+    if (head and head.get("role") == "system"
+            and isinstance(head.get("content"), str)):
+        conversation_messages[0] = {**head, "content": _insert_before_tail_notes(
+            head["content"], reminder_note(pick, now, speaker))}
+        _LM_TURN.system = conversation_messages[0]["content"]
+    print(f"   [REMINDER] no time given — picked {pick.at:%a %H:%M}"
+          + (f", ahead of {pick.event}" if pick.event else ""))
+    return pick
+
+
 def process_with_tools(messages: List[Dict], *args, **kwargs) -> Dict:
     """One chat turn with tool support; see _process_with_tools_turn.
 
@@ -15342,6 +15454,11 @@ def _process_with_tools_turn(messages: List[Dict], _pre_selection=None, user_nam
     improved_force_tool = _choice.force_tool
     improved_tool_args = _choice.tool_args
     is_greeting = _choice.is_greeting
+    # A reminder asked for with no time: Python picks the time and the model
+    # is told which (_pin_reminder_time).
+    _reminder_pick = (
+        _pin_reminder_time(conversation_messages, messages, user_name)
+        if improved_force_tool == "create_reminder" else None)
     _thinking_now = _LM_TURN.thinking = _decide_thinking(
         forced_tool=improved_force_tool, greeting=is_greeting)
     _cap_now, _cap_note = _settle_reply_cap(
@@ -15422,7 +15539,7 @@ def _process_with_tools_turn(messages: List[Dict], _pre_selection=None, user_nam
         _detect_msg, _identity_kind, conversation_messages, improved_force_tool,
         improved_tool_args, is_greeting, last_user_message, max_iterations,
         on_token, user_name, pending_force_tool, thinking=_thinking_now,
-        reply_cap=_cap_now, spoken=voice,
+        reply_cap=_cap_now, spoken=voice, reminder_pick=_reminder_pick,
     )
     if _looped is not None:
         # A question about Blue himself is answered without tools.

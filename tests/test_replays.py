@@ -1,4 +1,5 @@
-"""Whole replies re-sent on later turns, and reminders glued to replies.
+"""Whole replies re-sent on later turns, reminders glued to replies, and how
+a guard asks again.
 
 Run with: python -m pytest test_replays.py
 
@@ -14,6 +15,7 @@ import datetime
 
 
 from test_chat_pipeline import chat, reply_of  # noqa: F401  (fixture)
+from blue.server import turn_completion  # noqa: E402  (after bluetools)
 
 LUNCH = ("Got it. If you need me to pull up Laurier's official academic "
          "calendar to double-check term start dates while you work, just say "
@@ -105,3 +107,101 @@ def test_a_reminder_follows_the_answer_and_is_not_recorded(chat):
             if k.get("role", a[1] if len(a) > 1 else None) == "assistant"]
     assert rows and all("Heads up" not in row for row in rows)
     assert any(row.startswith("Yes, I can hear you perfectly.") for row in rows)
+
+
+# --------------------------------------------------------------------------
+# A guard's regeneration: the rejected draft is not a turn the user saw
+# --------------------------------------------------------------------------
+# 2026-10-06 harness, class_demo_voice[3] "tell us more about yourself": the
+# identity check rejected a draft ending "It's a bit like being a mirror…
+# That reflection is where the real thinking happens for me", sent back as an
+# assistant turn with the note after it, and the retry that shipped opened
+# "That reflection changes based on what Alex and I are working on".
+
+MIRROR_DRAFT = ("As a large language model developed by OpenAI, I don't have a "
+                "body. It's a bit like being a mirror that reflects the room. "
+                "That reflection is where the real thinking happens for me.")
+FRESH = "Alex and I spend most days on how agents learn from the people around them."
+
+
+def _system_messages(payload):
+    return [i for i, m in enumerate(payload["messages"]) if m.get("role") == "system"]
+
+
+def test_a_regeneration_never_sends_the_rejected_draft_as_a_turn(chat):
+    chat.model.queue(MIRROR_DRAFT, FRESH)
+    response = chat.client.post("/v1/chat/completions", json={
+        "robot": "blue", "messages": [
+            {"role": "user", "content": "can you tell the students a bit about yourself?"},
+            {"role": "assistant", "content": "I'm Blue, Alex's robot. I help him "
+                                             "think through how agents change work."},
+            {"role": "user", "content": "tell us more about yourself"},
+        ]})
+
+    assert reply_of(response) == FRESH
+    first, retry = chat.model.payloads[0], chat.model.payloads[1]
+    # One system message, at position 0: the main call's, STYLE last.
+    assert _system_messages(retry) == [0]
+    system = retry["messages"][0]["content"]
+    assert system == first["messages"][0]["content"]
+    for part in ("EMBODIMENT", "<location>", "\nSTYLE:"):
+        assert part in system
+    # No assistant turn carries the draft: the conversation ends on the
+    # user's own turn, with the note inside it, framed as a check on a draft
+    # that was never sent.
+    assert not any("mirror" in str(m.get("content")) for m in retry["messages"]
+                   if m.get("role") == "assistant")
+    assert [m["role"] for m in retry["messages"][-2:]] == ["assistant", "user"]
+    live = retry["messages"][-1]["content"]
+    assert live.startswith("tell us more about yourself")
+    assert "the user has not seen it" in live
+    assert "don't apologise for the draft" in live
+    assert "Your previous reply failed this grounding" in live
+
+
+def test_a_spoken_regeneration_keeps_spoken_reply_last(chat):
+    chat.model.queue(MIRROR_DRAFT, FRESH)
+    chat.ask("tell us more about yourself", voice=True)
+
+    retry = chat.model.payloads[1]
+    assert _system_messages(retry) == [0]
+    system = retry["messages"][0]["content"]
+    assert system.rindex("\nSPOKEN REPLY:") > system.rindex("\nHEARD, NOT TYPED")
+    assert "unsent draft" in retry["messages"][-1]["content"]
+    assert retry["messages"][-1]["role"] == "user"
+
+
+def test_the_note_rides_inside_a_turn_with_a_picture():
+    """A second user turn after one holding an image would be merged away by
+    _normalize_message_alternation, which keeps only the newer of two turns
+    that are not both text: the picture would be lost."""
+    picture = [{"type": "text", "text": "what is this?"},
+               {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    messages = [{"role": "system", "content": "S"},
+                {"role": "user", "content": picture}]
+
+    turn_completion._pin_regen_note(messages, "[You stated a wrong age.]")
+
+    assert len(messages) == 2
+    content = messages[1]["content"]
+    assert content[:2] == picture
+    assert "You stated a wrong age." in content[2]["text"]
+    assert len(picture) == 2, "the caller's turn was changed in place"
+
+
+def test_the_frame_names_every_way_a_guard_note_says_the_draft():
+    """The guards' notes say "your last reply" ("…your last reply acknowledged
+    a correction…") and "You just told the user…" too. With the draft gone,
+    "your last reply" could be read as the reply before it, which the user
+    did see (review of c21427e)."""
+    messages = [{"role": "user", "content": "it's Tuesday, not Monday"}]
+
+    turn_completion._pin_regen_note(
+        messages, "[Nobody corrected you — your last reply acknowledged a "
+                  "correction that was never made.]")
+
+    live = messages[0]["content"]
+    for said in ('"your previous reply"', '"your last reply"', '"your draft"',
+                 '"that reply"', '"you just said"', '"you just told the user"'):
+        assert said in live
+    assert "mean that unsent draft, not anything the user saw" in live

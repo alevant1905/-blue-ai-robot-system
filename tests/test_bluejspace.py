@@ -2042,3 +2042,319 @@ def test_a_banter_set_already_mentioned_is_not_offered_again(
     assert route.lately_line("blue", "Alex", thread[-1:]).startswith(
         "just now, you did a comedic banter set with Casper")
     assert route.lately_line("blue", "Alex", thread) == ""
+# ---------------------------------------------------------------------------
+# Day words are dates (2026-09-25). Thursday night Alex said "i will explain
+# how you work in more detail tomorrow"; on Friday the memory and the J-space
+# FOCUS line still said "tomorrow", and replies put the explanation on
+# Saturday while the schedule said "today at 11:30 AM".
+# ---------------------------------------------------------------------------
+
+def _toronto_clock(module, monkeypatch, *now):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    toronto = ZoneInfo("America/Toronto")
+    monkeypatch.setattr(module, "_LOCAL_TZ", toronto)
+    monkeypatch.setattr(module, "_now", lambda: datetime(*now, tzinfo=toronto))
+
+
+def _exchange_at(route, stamp, heard, reply):
+    return route.HUB["blue"].store.append_episode(
+        kind="exchange", source="chat",
+        summary=f"Alex asked: {heard} Blue replied: {reply}",
+        details={"user_text": heard, "reply": reply},
+        participants=["Alex", "Blue"], salience=0.6, occurred_at=stamp)
+
+
+THURSDAY_2113 = "2026-09-25T01:13:00+00:00"     # 21:13 EDT on Thu Sep 24
+
+
+def test_a_day_word_from_yesterday_reads_as_its_date(continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 25, 8, 37)
+    _exchange_at(route, THURSDAY_2113, "what are we doing in dh399 tomorrow",
+                 "Tomorrow we read Crawford, chapter two.")
+
+    memory = route.conversation_memory_block("blue", query="Crawford")
+    jspace = route.jspace_context_block("blue")
+
+    assert "Alex said: what are we doing in dh399 on Fri Sep 25 (today)" in memory
+    assert "don't re-say it): On Fri Sep 25 (today) we read Crawford" in memory
+    assert ("Alex asked: 'what are we doing in dh399 on Fri Sep 25 (today)' — "
+            "you answered.") in jspace
+    for block in (memory, jspace):
+        assert "tomorrow" not in block.split("\n- [", 1)[1]
+    assert "Day words in these lines are already written out as dates." in memory
+    assert "belong to that line's timestamp" not in memory
+
+
+def test_a_check_in_from_yesterday_is_still_a_check_in(continuity_module, monkeypatch):
+    """Dated after the classifiers: rewritten first, yesterday's "how are you
+    today?" stopped reading as a check-in and its answer was quoted again."""
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 25, 8, 37)
+    _exchange_at(route, THURSDAY_2113, "how are you today?",
+                 "Quiet and steady today, thanks — the house is calm.")
+
+    memory = route.conversation_memory_block("blue", query="how are you?")
+    jspace = route.jspace_context_block("blue")
+
+    assert "(Your reply wording is omitted so it is never reused.)" in memory
+    assert "your reply wording is omitted so it is never reused." in jspace
+    for block in (memory, jspace):
+        assert "the house is calm" not in block
+        assert "how are you on Thu Sep 24 (yesterday)?" in block
+
+
+def test_a_line_from_today_keeps_its_day_words(continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 25, 8, 37)
+    _exchange_at(route, "2026-09-25T11:50:00+00:00",      # 07:50 EDT Friday
+                 "is the lab tomorrow?", "Yes, the lab is tomorrow at ten.")
+    memory = route.conversation_memory_block("blue", query="lab")
+    assert "Alex said: is the lab tomorrow?" in memory
+    assert "the lab is tomorrow at ten" in memory
+
+
+def _set_workspace(route, text):
+    store = route.HUB["blue"].store
+    updated, _ = store.update_workspace(text, store.get_workspace()["version"])
+    assert updated
+
+
+DATED_WORKSPACE = (
+    "IDENTITY: I am Blue, anchored in the hardware you built.\n"
+    "FOCUS: Awaiting Alex's DH399 class on Fri Sep 25 and the lab.\n"
+    "WORKING BELIEFS: DH399 on Friday Sept 25 is Lab 2 (1.0)\n"
+    "OPEN QUESTIONS: whether the lab is weekly\n"
+    "COMMITMENTS: read the draft when it arrives\n"
+    "SELF-OBSERVATIONS: I answer faster when nothing else holds the model\n"
+    "NEXT EXPECTATION: Alex will bring the cart to class on Fri Sep 25.")
+
+
+def test_the_workspace_dates_say_how_far_off_they_are(continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 25, 8, 37)
+    _set_workspace(route, DATED_WORKSPACE)
+    jspace = route.jspace_context_block("blue")
+    assert "FOCUS: Awaiting Alex's DH399 class on Fri Sep 25 (today)" in jspace
+    assert "DH399 on Friday Sept 25 (today) is Lab 2 (1.0)" in jspace
+
+
+def test_a_focus_whose_day_has_passed_reads_as_passed(continuity_module, monkeypatch):
+    """The deferred item: FOCUS and NEXT EXPECTATION were never retired after
+    the event they anticipated had happened."""
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 28, 9, 0)
+    _set_workspace(route, DATED_WORKSPACE)
+    jspace = route.jspace_context_block("blue")
+    assert "Awaiting Alex's DH399 class" not in jspace
+    assert "bring the cart" not in jspace
+    assert ("FOCUS: what I was anticipating for Fri Sep 25 (3 days ago) has "
+            "passed") in jspace
+    assert ("NEXT EXPECTATION: what I expected for Fri Sep 25 (3 days ago) has "
+            "passed") in jspace
+    # A belief is not an expectation: it stays, dated.
+    assert "DH399 on Friday Sept 25 (3 days ago) is Lab 2 (1.0)" in jspace
+    # The store is untouched until the next reflection retires it there.
+    assert "Awaiting Alex's DH399 class" in \
+        route.HUB["blue"].store.get_workspace()["workspace"]
+
+
+def test_a_focus_that_looks_back_is_kept(continuity_module):
+    from datetime import date
+    workspace = DATED_WORKSPACE.replace(
+        "FOCUS: Awaiting Alex's DH399 class on Fri Sep 25 and the lab.",
+        "FOCUS: What went wrong in the Fri Sep 25 report.")
+    kept = continuity_module._retire_passed_expectations(workspace, date(2026, 9, 28))
+    assert "FOCUS: What went wrong in the Fri Sep 25 report." in kept
+    assert "bring the cart" not in kept
+    # A line that also names a day still to come is not past.
+    ahead = DATED_WORKSPACE.replace("on Fri Sep 25.", "on Fri Sep 25 and Fri Oct 2.")
+    assert continuity_module._retire_passed_expectations(
+        ahead, date(2026, 9, 28)).endswith("on Fri Sep 25 and Fri Oct 2.")
+    # An expectation that only names a past day is still ahead.
+    feedback = DATED_WORKSPACE.replace(
+        "Alex will bring the cart to class on Fri Sep 25.",
+        "Alex will give feedback on the Fri Sep 25 reading report.")
+    assert continuity_module._retire_passed_expectations(
+        feedback, date(2026, 9, 28)).endswith(
+        "Alex will give feedback on the Fri Sep 25 reading report.")
+
+
+def _reflection_reply(workspace, summary="Blue noted the plan."):
+    return json.dumps({
+        "workspace": workspace, "changed": "noted the plan",
+        "episode_summary": summary, "salience": 0.5, "valence": 0.1,
+        "drive_deltas": {"curiosity": 0.0, "uncertainty": 0.0,
+                         "connection": 0.0, "commitment": 0.0, "energy": 0.0},
+    })
+
+
+def _reflect(route, monkeypatch, reply, episode_ids=()):
+    sent = []
+
+    def fake_call(messages, *args, **kwargs):
+        sent.append(messages)
+        return reply
+
+    monkeypatch.setattr(route, "_call", fake_call)
+    hub = route.HUB["blue"]
+    hub.store.enqueue_reflection("exchange", list(episode_ids), "integrate this")
+    hub._process_reflection_job(hub.store.claim_reflection())
+    return json.loads(sent[0][1]["content"]), sent[0][0]["content"]
+
+
+def test_the_reflection_stores_dates_not_day_words(continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 24, 22, 20)
+    _set_workspace(route, WORKSPACE_LINES.replace(
+        "WORKING BELIEFS: the syllabus needs a lab (0.6)",
+        "WORKING BELIEFS: the syllabus needs a lab (0.6); "
+        "Alex will explain how I work tomorrow (0.9)"))
+    # Wednesday evening: its "tomorrow" was Thursday, today.
+    wednesday = _exchange_at(route, "2026-09-23T23:30:00+00:00",
+                             "the lab draft comes tomorrow", "Good, I'll read it.")
+    reply = _reflection_reply(
+        WORKSPACE_LINES.replace(
+            "FOCUS: DH201", "FOCUS: explain my workings tomorrow in DH399").replace(
+            "WORKING BELIEFS: the syllabus needs a lab (0.6)",
+            "WORKING BELIEFS: the syllabus needs a lab (0.6); "
+            "Alex will explain how I work tomorrow (0.9); "
+            "Alex grades the reports tomorrow (0.7)"),
+        summary="Blue expects the DH399 explanation tomorrow.")
+
+    payload, system = _reflect(route, monkeypatch, reply, [wednesday["id"]])
+
+    assert payload["now_local"] == "Thursday 2026-09-24 10:20 PM"
+    (episode,) = payload["triggering_episodes"]
+    assert episode["details"]["user_text"] == "the lab draft comes on Thu Sep 24"
+    assert "write days as dates ('Fri Sep 25')" in system
+    stored = route.HUB["blue"].store.get_workspace()["workspace"]
+    assert "FOCUS: explain my workings on Fri Sep 25 in DH399" in stored
+    assert "Alex grades the reports on Fri Sep 25 (0.7)" in stored
+    # Carried forward unchanged: written on some earlier day, so not dated
+    # at today (the data cleanup is Alex's).
+    assert "Alex will explain how I work tomorrow (0.9)" in stored
+    summary = route.HUB["blue"].store.list_episodes(limit=1)[0]["summary"]
+    assert summary == "Blue expects the DH399 explanation on Fri Sep 25."
+
+
+def _stored(route):
+    return route.HUB["blue"].store.get_workspace()["workspace"]
+
+
+def test_the_reflection_retires_an_expectation_whose_day_passed(
+        continuity_module, monkeypatch):
+    """Carried forward unchanged from a workspace stored before the day
+    each line was written was kept: judged by its words."""
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 28, 9, 0)
+    _set_workspace(route, DATED_WORKSPACE)
+    _reflect(route, monkeypatch, _reflection_reply(DATED_WORKSPACE))
+    stored = _stored(route)
+    assert "Awaiting Alex's DH399 class" not in stored
+    assert "FOCUS: what I was anticipating for Fri Sep 25 has passed" in stored
+    assert "NEXT EXPECTATION: what I expected for Fri Sep 25 has passed" in stored
+    assert "DH399 on Friday Sept 25 is Lab 2 (1.0)" in stored
+
+
+def test_an_expectation_written_before_its_day_retires_after_it(
+        continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 24, 22, 0)
+    _reflect(route, monkeypatch, _reflection_reply(DATED_WORKSPACE))
+    assert "FOCUS: Awaiting Alex's DH399 class on Fri Sep 25" in _stored(route)
+
+    _toronto_clock(route, monkeypatch, 2026, 9, 26, 9, 0)
+    assert ("FOCUS: what I was anticipating for Fri Sep 25 (yesterday) has "
+            "passed") in route.jspace_context_block("blue")
+
+    # An idle pass that returns no FOCUS or NEXT EXPECTATION carries both.
+    _toronto_clock(route, monkeypatch, 2026, 9, 28, 9, 0)
+    _reflect(route, monkeypatch, _reflection_reply(
+        "COMMITMENTS: read the draft when it arrives"))
+    stored = _stored(route)
+    assert "Awaiting Alex's DH399 class" not in stored
+    assert "FOCUS: what I was anticipating for Fri Sep 25 has passed" in stored
+    assert "NEXT EXPECTATION: what I expected for Fri Sep 25 has passed" in stored
+
+
+YESTERDAYS_REPORT = WORKSPACE_LINES.replace(
+    "FOCUS: DH201", "FOCUS: Awaiting Alex's feedback on yesterday's reading report.").replace(
+    "NEXT EXPECTATION: Alex shares the draft",
+    "NEXT EXPECTATION: Alex will tell me how the DH201 lecture went yesterday.")
+
+
+def test_a_reflection_never_retires_what_it_just_wrote(continuity_module, monkeypatch):
+    """Review of P3-1: dated for storage, "yesterday's reading report" became
+    "Mon Oct 5's reading report" and "went yesterday" "went on Mon Oct 5";
+    read as when the event was, both lines were replaced in the same commit
+    by "what I was anticipating for Mon Oct 5 has passed"."""
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 10, 6, 9, 0)
+    _reflect(route, monkeypatch, _reflection_reply(YESTERDAYS_REPORT))
+    focus = "FOCUS: Awaiting Alex's feedback on Mon Oct 5's reading report."
+    expectation = ("NEXT EXPECTATION: Alex will tell me how the DH201 lecture "
+                   "went on Mon Oct 5.")
+    assert focus in _stored(route) and expectation in _stored(route)
+    assert ("FOCUS: Awaiting Alex's feedback on Mon Oct 5 (yesterday)'s "
+            "reading report.") in route.jspace_context_block("blue")
+
+    # The next day, in the view and carried by the next pass, they stay.
+    _toronto_clock(route, monkeypatch, 2026, 10, 7, 9, 0)
+    jspace = route.jspace_context_block("blue")
+    assert "Awaiting Alex's feedback on Mon Oct 5 (2 days ago)'s" in jspace
+    assert "has passed" not in jspace
+    _reflect(route, monkeypatch, _reflection_reply(
+        "COMMITMENTS: read the draft when it arrives"))
+    assert focus in _stored(route) and expectation in _stored(route)
+
+
+def test_a_line_naming_a_passed_day_is_not_retired_by_the_pass_that_wrote_it(
+        continuity_module, monkeypatch):
+    route = continuity_module
+    _toronto_clock(route, monkeypatch, 2026, 9, 28, 9, 0)
+    _reflect(route, monkeypatch, _reflection_reply(DATED_WORKSPACE))
+    assert "FOCUS: Awaiting Alex's DH399 class on Fri Sep 25" in _stored(route)
+    assert ("NEXT EXPECTATION: Alex will bring the cart to class on Fri Sep 25."
+            in _stored(route))
+
+
+@pytest.mark.parametrize("label, line", [
+    ("NEXT EXPECTATION", "Alex will provide feedback on Fri Oct 2's reading report."),
+    ("NEXT EXPECTATION", "Alex will tell me how the class on Mon Oct 5 went."),
+    ("NEXT EXPECTATION", "Alex will share feedback from the meeting on Fri Oct 2."),
+    ("NEXT EXPECTATION", "Alex will report back on the class he taught on Mon Oct 5."),
+    ("FOCUS", "Following up on the reading report Alex submitted on Mon Oct 5; "
+              "he will want feedback."),
+    ("FOCUS", "Awaiting Alex's feedback on Mon Oct 5's reading report."),
+    # Year-less: next April's, and the weekday picks 2027 for Fri Jun 11.
+    ("NEXT EXPECTATION", "Alex will submit his tenure file by Apr 30."),
+    ("FOCUS", "Preparing for the defense on Fri Jun 11."),
+])
+def test_a_line_with_no_written_day_that_looks_back_is_kept(
+        continuity_module, label, line):
+    from datetime import date
+    workspace = WORKSPACE_LINES.replace(
+        "FOCUS: DH201" if label == "FOCUS" else
+        "NEXT EXPECTATION: Alex shares the draft", f"{label}: {line}")
+    assert continuity_module._retire_passed_expectations(
+        workspace, date(2026, 10, 7)) == workspace
+
+
+@pytest.mark.parametrize("label, line", [
+    ("NEXT EXPECTATION", "Alex will bring the cart to class on Fri Oct 2."),
+    ("NEXT EXPECTATION", "The reports will be graded on Fri Oct 2."),
+    ("NEXT EXPECTATION", "Alex comes back from Toronto on Fri Oct 2."),
+    ("FOCUS", "Preparing for the meeting scheduled on Fri Oct 2."),
+])
+def test_a_line_with_no_written_day_whose_event_passed_retires(
+        continuity_module, label, line):
+    from datetime import date
+    workspace = WORKSPACE_LINES.replace(
+        "FOCUS: DH201" if label == "FOCUS" else
+        "NEXT EXPECTATION: Alex shares the draft", f"{label}: {line}")
+    retired = continuity_module._retire_passed_expectations(
+        workspace, date(2026, 10, 7))
+    assert line not in retired
+    assert "for Fri Oct 2 has passed" in retired

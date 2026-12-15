@@ -891,3 +891,39 @@ def test_the_event_is_named_as_its_owners(monkeypatch, user_name, owner):
 
 def test_no_event_says_nothing_about_the_calendar(monkeypatch):
     assert "On the calendar" not in _activity_block(monkeypatch, [])
+
+
+# ---- how far off an event is, in words (2026-10-06) -----------------------------
+# At 8:23 on Tuesday the schedule said "tomorrow at 10:00 AM-12:50 PM (in 1d
+# 1h)", and Blue said DH201 was "coming up in about an hour and a half" —
+# twice (harness corrections_flow[0] and [1]).
+
+def test_the_schedule_says_how_far_off_each_event_is_in_plain_words(monkeypatch):
+    import blue_tools_enhanced as bte
+
+    def occurrence(title, start, end):
+        return {"title": title, "user_name": "Alex", "start": start, "end": end,
+                "recurring": True, "description": ""}
+
+    occurrences = [
+        occurrence("Office hours", datetime(2026, 10, 6, 9, 3),
+                   datetime(2026, 10, 6, 10, 0)),
+        occurrence("Seminar", datetime(2026, 10, 6, 14, 30),
+                   datetime(2026, 10, 6, 15, 30)),
+        occurrence("DH201: Introduction to Generative AI (Lecture)",
+                   datetime(2026, 10, 7, 10, 0), datetime(2026, 10, 7, 12, 50)),
+        occurrence("CS101-A: Canadian Communication in Context (Lecture)",
+                   datetime(2026, 10, 9, 8, 30), datetime(2026, 10, 9, 10, 20)),
+    ]
+    monkeypatch.setattr(bt, "ENHANCED_TOOLS_AVAILABLE", True)
+    monkeypatch.setattr(bt, "PROACTIVE_QUEUE_AVAILABLE", False, raising=False)
+    monkeypatch.setattr(bte, "occurrences_in_window", lambda *a, **k: occurrences)
+
+    block = bt._build_upcoming_schedule_block(now=datetime(2026, 10, 6, 8, 23))
+
+    assert ("- tomorrow (Wed Oct 7) at 10:00 AM-12:50 PM, about a day from now "
+            "(26 hours) — Alex: DH201") in block
+    assert "- today at 9:03 AM-10:00 AM, in 40 minutes — Alex: Office hours" in block
+    assert "- today at 2:30 PM-3:30 PM, in about 6 hours — Alex: Seminar" in block
+    assert "- Fri Oct 9 at 8:30 AM-10:20 AM, in 3 days — Alex: CS101-A" in block
+    assert "1d" not in block and "hrs" not in block

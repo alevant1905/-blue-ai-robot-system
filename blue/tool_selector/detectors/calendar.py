@@ -3,6 +3,7 @@
 import re
 from typing import Dict, List, Optional
 from .base import BaseDetector
+from .gmail import asks_blue_to
 from ..models import ToolIntent
 from ..constants import ToolPriority
 from ..utils import is_recall_question
@@ -44,12 +45,14 @@ _PAST_FRAMING_RE = re.compile(
 
 # Saying "no need to set a reminder" must not set a reminder. Negation ahead of
 # an imperative is a recurring failure in this codebase — the keyword matches
-# and the "don't" in front of it is discarded.
+# and the "don't" in front of it is discarded. The plural too: "No need to set
+# reminders for this…" (conversation_log 3177) set one, as "set reminder" was
+# still a request inside "set reminders".
 _REMINDER_DECLINED_RE = re.compile(
     r"\b(?:no need|don'?t|do not|dont|no|not)\b[^.!?]{0,24}"
-    r"\b(?:set|make|create|add|need)\b[^.!?]{0,16}\breminder\b"
+    r"\b(?:set|make|create|add|need)\b[^.!?]{0,16}\breminders?\b"
     r"|\bno reminder\b"
-    r"|\bwithout (?:a |any )?reminder\b",
+    r"|\bwithout (?:a |any )?reminders?\b",
     re.I,
 )
 
@@ -181,6 +184,71 @@ def is_reminder_recall_request(msg_lower: str) -> bool:
     if _PAST_FRAMING_RE.search(text):
         return True
     return not _FUTURE_TIME_RE.search(text)
+
+
+# A reminder asked of Blue, as the request must be worded for a reply that
+# CLAIMS one to be turned into a real create_reminder (bluetools.
+# _user_requested_action). It used to be enough for "remind", "reminder",
+# "event", "appointment", "calendar", "schedule" or "book" to sit anywhere in
+# the message, inside other words too, with no "don't" read: "any new email
+# about my dentist appointment?" answered "…Reminder set for your cleaning on
+# Friday at 3 PM" ran create_reminder, and so did "don't remind me about the
+# dentist", "that reminds me of my grandmother's kitchen", "Can you remind me
+# of those ideas?" (the 07-31 recall request that became an invented
+# reminder), "I'll eventually get to the textbook chapter" and a mail saying
+# "no need for a reminder" (review of c21427e). Now the verb must be asked of
+# Blue, read as a mail request is (gmail.asks_blue_to): it opens its clause
+# after "can you", "please", "I want you to"…, follows "and" after another
+# instruction, or comes straight after "can you" or "I want you to" in a
+# run-on ("I have a meeting at 9:15 I want you to set a reminder…").
+# "don't remind me", "no need to set reminders" and "I'll remind you" are not
+# asked, and "remind me of/what/who…" asks to be told
+# (is_reminder_recall_request).
+_SET_REMINDER_ASK_RE = re.compile(
+    r"\b(?:set|add|make|create|give|send|put|start)\s+"
+    r"(?:(?:me|us|him|her|them|up|a|an|another|the|that|this|it|quick|new"
+    r"|little)\s+){0,3}(?:reminders?|timers?|alarms?)\b"
+    # "add it to my calendar", "put the dentist on the schedule"
+    r"|\b(?:add|put)\s+(?:[\w'-]+\s+){0,5}?(?:to|on|in|into)\s+(?:my|the|our)\s+"
+    r"(?:calendar|schedule|agenda)\b"
+    r"|\bschedule\s+(?:me\s+)?(?:a|an|the|my|our|that|this|it)\b"
+    r"|\b(?:wake|ping|nudge)\s+(?:me|us)\b"
+    r"|\bremember\s+to\b"
+    r"|\b(?:don't|dont|do not|never)\s+let\s+(?:me|us)\s+forget\b"
+    r"|\b(?:don't|dont|do not|never)\s+forget\s+to\s+remind\b"
+    # "I need a reminder to…", "I'd like an alarm at 6"
+    r"|\bi\s+(?:need|want|would like|'d like)\s+(?:a|an|another)\s+(?:quick\s+)?"
+    r"(?:reminder|timer|alarm)\b"
+    # "Reminder for 3 PM please", "a reminder to call mom at 4"
+    r"|(?<![\w'])(?:(?:an?|another)\s+)?(?:quick\s+)?reminders?\s+"
+    r"(?:for|to|at|about|in|on|tomorrow|tonight|this|next)\b")
+_REMIND_ASK_RE = re.compile(r"\bremind\s+(?:me|us|him|her|them)\b")
+_REMIND_SOMEONE_RE = re.compile(r"\bremind\s+(?:us|him|her|them)\b")
+# A request frame right before the verb, mid-sentence.
+_FRAME_BEFORE_RE = re.compile(
+    r"(?:\b(?:can|could|would|will)\s+you(?:\s+please)?|\bplease"
+    r"|\bi\s+(?:want|need|would like)\s+you\s+to|\bi'd like you to)\s*$")
+
+
+def _asked_mid_clause(text: str, pattern) -> bool:
+    return any(_FRAME_BEFORE_RE.search(text[:m.start()])
+               for m in pattern.finditer(text))
+
+
+def asks_for_reminder(msg_lower: str) -> bool:
+    """True if this message asks Blue to set a reminder (or a timer, an
+    alarm, a calendar entry). Not a reminder declined or asked about, and not
+    "remind me of…", which asks to be told."""
+    text = (msg_lower or "").lower().replace("’", "'")
+    if not text.strip() or is_reminder_declined(text):
+        return False
+    if (asks_blue_to(text, _SET_REMINDER_ASK_RE)
+            or _asked_mid_clause(text, _SET_REMINDER_ASK_RE)):
+        return True
+    return ((asks_blue_to(text, _REMIND_ASK_RE)
+             or _asked_mid_clause(text, _REMIND_ASK_RE))
+            and not is_reminder_recall_request(
+                _REMIND_SOMEONE_RE.sub("remind me", text)))
 
 
 class CalendarDetector(BaseDetector):

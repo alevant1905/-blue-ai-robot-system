@@ -356,3 +356,20 @@ def test_the_now_block_carries_the_resolution_into_the_prompt():
     assert "do NOT recompute" in block
     # A turn that names no date keeps the block exactly as it was.
     assert "already worked out" not in bt._build_now_block("hello there")
+
+
+def test_the_now_block_says_old_day_words_count_from_when_they_were_said():
+    """"Resolve any relative time phrase in chat history against THIS date"
+    said the opposite of what is true: "tomorrow" said yesterday is today."""
+    block = bt._build_now_block("anything happening tomorrow?")
+    assert "counts from when it was said" in block
+    assert "for the user's NEW message only" in block
+    assert "not the date the message was originally said" not in block
+
+
+def test_the_now_block_works_out_the_day_arithmetic_asked_for():
+    block = bt._build_now_block("how many sleeps until halloween?")
+    assert "do NOT recompute" in block
+    assert "- Halloween is " in block
+    # Asked about nothing: nothing added.
+    assert "already worked out" not in bt._build_now_block("see you friday")

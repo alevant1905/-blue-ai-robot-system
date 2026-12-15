@@ -201,6 +201,27 @@ def test_reflection_workspace_drives_episode_and_job_commit_atomically(tmp_path)
     assert store.pending_reflections() == 0
 
 
+def test_reflection_meta_is_written_only_with_its_commit(tmp_path):
+    store = make_store(tmp_path)
+    store.enqueue_reflection("exchange", [], "commit together")
+    job = store.claim_reflection()
+    workspace = store.get_workspace()
+    common = dict(
+        job_id=job["id"], workspace_content=SEED.replace("test", "meta"),
+        drive_deltas={}, elapsed_hours=0, episode_kind="reflection",
+        episode_summary="noted", provenance="test")
+
+    stale, _, _, _ = store.commit_reflection(
+        expected_version=workspace["version"] - 1, meta={"written": "stale"}, **common)
+    assert stale is False
+    assert store.get_meta("written") is None
+
+    committed, _, _, _ = store.commit_reflection(
+        expected_version=workspace["version"], meta={"written": "2026-10-06"}, **common)
+    assert committed is True
+    assert store.get_meta("written") == "2026-10-06"
+
+
 def test_wipe_reset_invalidates_workers_and_restores_defaults(tmp_path):
     store = make_store(tmp_path)
     episode = store.append_episode(kind="exchange", source="chat", summary="Before reset")

@@ -391,5 +391,8 @@ def test_a_guards_retry_keeps_the_note(chat):
     chat.model.queue(BOILERPLATE, "AutoGPT is a harness: it loops a model through tools.")
     _thread(chat, ASKED, "is autoGPT a type of harness")
     retry = chat.model.payloads[1]
-    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-2]
-    assert live.endswith(f"[{SHORT_TURN_NOTE} {NO_QUESTION_NOTE}]")
+    # The guard's note rides inside the live turn, after the turn's own notes:
+    # the rejected draft is not a turn of the conversation (_pin_regen_note).
+    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-1]
+    assert (f"[{SHORT_TURN_NOTE} {NO_QUESTION_NOTE}]\n\n"
+            "[Internal check, not from the user") in live

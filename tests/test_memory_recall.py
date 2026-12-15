@@ -703,6 +703,57 @@ def test_recent_history_keeps_the_exchange_not_the_introduction(tmp_path, monkey
     assert "ASSISTANT lines are things you already said — don't re-say them" in history
 
 
+# ---- day words are dates (2026-09-25) ---------------------------------------
+# "i will explain how you work in more detail tomorrow", said on Thursday
+# night, was still "tomorrow" on Friday morning, and replies put the
+# explanation on Saturday.
+EXPLAIN_TOMORROW = "i will explain how you work in more detail tomorrow"
+
+
+def _last_night():
+    return (datetime.now() - timedelta(days=1)).replace(
+        hour=21, minute=13, second=0, microsecond=0)
+
+
+def test_recent_history_writes_yesterdays_day_words_as_dates(tmp_path, monkeypatch):
+    from blue_relative_days import short_date
+    memory = EnhancedMemorySystem(str(tmp_path / "memory.db"))
+    _seed(memory, [
+        (_last_night(), "user", EXPLAIN_TOMORROW),
+        (_last_night() + timedelta(minutes=1), "assistant", "Good. Tomorrow, then."),
+    ])
+    today = short_date(datetime.now().date())
+    history = _blocks(memory, monkeypatch, _ask("morning!"))["recent_history"]
+    assert (f"USER: i will explain how you work in more detail on {today} "
+            "(today)") in history
+    assert f"ASSISTANT: Good. On {today} (today), then." in history
+
+
+def test_the_thread_filter_still_reads_the_words_as_said(tmp_path, monkeypatch):
+    """Dated only for display: the browser's own copy of last night's turns
+    still keeps them out of <recent_history>."""
+    memory = EnhancedMemorySystem(str(tmp_path / "memory.db"))
+    _seed(memory, [
+        (_last_night(), "user", EXPLAIN_TOMORROW),
+        (_last_night() + timedelta(minutes=1), "assistant", "Good. Tomorrow, then."),
+    ])
+    thread = _ask(EXPLAIN_TOMORROW, "Good. Tomorrow, then.", "morning!")
+    assert "recent_history" not in _blocks(memory, monkeypatch, thread)
+
+
+def test_earlier_sessions_write_day_words_as_dates(tmp_path):
+    from blue_relative_days import short_date
+    memory = EnhancedMemorySystem(str(tmp_path / "memory.db"))
+    _seed(memory, [(_last_night(), "user",
+                    "what are we covering tomorrow on the syllabus")])
+    block = memory._build_session_history_block("blue")
+    today = short_date(datetime.now().date())
+    assert (f"Alex: what are we covering on {today} (today) on the syllabus"
+            in block)
+    assert "Day words are already written as dates" in block
+    assert "means tomorrow relative to" not in block
+
+
 # ---- an answer about himself, asked for by its subject ----------------------
 # Review of 3b80706 on the pinned 10-05 memory DB: "what did you tell me about
 # ilyenkov and the ideal?" lost the 07-17 essay Alex praised and asked to keep

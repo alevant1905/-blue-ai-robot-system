@@ -146,6 +146,9 @@ DECLINED = [
     "don't set a reminder for that.",
     "no reminder needed thanks",
     "please do not create a reminder for this",
+    # conversation_log 3177: the plural was no refusal, and one was set.
+    "No need to set reminders for this the massages start in the morning I "
+    "think at 10 AM.",
 ]
 
 

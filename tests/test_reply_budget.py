@@ -1144,8 +1144,11 @@ def test_a_retry_keeps_the_turns_system_message_cap_and_note(chat):
     assert _system(retry).rstrip().endswith(_system(first).rstrip()[-200:])
     assert "STYLE:" in _system(retry)
     assert retry["max_tokens"] <= TYPED_REPLY_TOKENS
-    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-2]
-    assert live.endswith(f"[{SHORT_TURN_NOTE}]")
+    # The live turn: the user's words, the short-message note beside them,
+    # then the guard's note (the rejected draft is not a turn of its own).
+    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-1]
+    assert live.startswith("is autoGPT a type of harness")
+    assert f"[{SHORT_TURN_NOTE}]\n\n[Internal check, not from the user" in live
     assert "OpenAI" not in reply
     assert len(reply) <= visible_chars(TYPED_REPLY_TOKENS)
     assert reply.endswith("harness.")
@@ -1157,8 +1160,8 @@ def test_a_retry_of_an_idea_turn_keeps_its_cap_and_note(chat):
     reply = reply_of(chat.ask("what do you think makes a good lecture?"))
     retry = chat.model.payloads[1]
     assert TYPED_REPLY_TOKENS < retry["max_tokens"] <= IDEA_REPLY_TOKENS
-    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-2]
-    assert live.endswith(f"[{IDEA_TURN_NOTE}]")
+    live = [m["content"] for m in retry["messages"] if m.get("role") == "user"][-1]
+    assert f"[{IDEA_TURN_NOTE}]\n\n[Internal check, not from the user" in live
     assert "OpenAI" not in reply
     assert len(reply) <= visible_chars(IDEA_REPLY_TOKENS)
 
