@@ -576,7 +576,7 @@ def test_one_device_cannot_lock_out_the_others(client):
     """Under Tailscale every remote device shares remote_addr 127.0.0.1, so a
     counter keyed only on that would let Vilda's mistyping shut Alex out."""
     for _ in range(bt._LOGIN_FAIL_LIMIT + 2):
-        _try(client, "guess", ip="127.0.0.1", fwd="100.71.165.19")
+        _try(client, "guess", ip="127.0.0.1", fwd="100.71.1.9")
     r = _try(client, PASSWORD, ip="127.0.0.1", fwd="100.99.99.99")
     assert r.status_code == 302, "a second device was caught by the first's limit"
 

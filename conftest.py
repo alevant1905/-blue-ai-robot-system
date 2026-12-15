@@ -70,6 +70,15 @@ os.environ.pop("BLUE_LM_MODEL", None)
 _MODEL_SETTINGS_FILE = os.path.join(_JSPACE_TMP, "model_settings.json")
 os.environ["BLUE_MODEL_SETTINGS_FILE"] = _MODEL_SETTINGS_FILE
 
+# The household's addresses and devices come from data/household.json, which
+# is Alex's and untracked. The suite runs with a made-up household of its own,
+# and without the environment overrides a shell might carry.
+os.environ["BLUE_HOUSEHOLD_FILE"] = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "tests", "household.json")
+for _var in ("BLUE_OWNER_EMAILS", "BLUE_OWN_EMAIL", "BLUE_REMINDER_EMAIL",
+             "BLUE_LAN_ACCESS"):
+    os.environ.pop(_var, None)
+
 os.environ.setdefault("BLUE_CONTINUITY_THREADS", "0")
 os.environ.setdefault("BLUE_EMAIL_AUTOREPLY_DISABLED", "1")
 os.environ.setdefault("BLUE_MEMORY_VECTORS", "0")

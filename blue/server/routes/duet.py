@@ -22,6 +22,7 @@ from email.mime.text import MIMEText
 import bluetools as bt
 from flask import Response, jsonify, render_template_string, request
 
+from blue import household as _household
 from blue.agreement import agreement_gesture
 from blue.llm_coordinator import llm_slot
 from blue.mood_eyes import mood_eye_color
@@ -34,13 +35,31 @@ from blue_reply_text import strip_tool_markup
 _DUET_ROBOTS = frozenset(("blue", "hexia"))
 
 
+# The family, plus anyone added under "private_names" in data/household.json
+# (a new friend, a pet) without a code change.
+_DUET_FAMILY_NAMES = ("Vilda", "Stella", "Felix", "Svetlana", "Nori", "Emmy", "Athena")
+
+
+def _duet_private_names() -> tuple:
+    extra = [str(n).strip() for n in _household.get("private_names") if str(n).strip()]
+    seen, names = set(), []
+    for name in list(_DUET_FAMILY_NAMES) + extra:
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    return tuple(names)
+
+
+_DUET_PRIVATE_NAMES = _duet_private_names()
+_DUET_PRIVATE_NAMES_ALT = "|".join(re.escape(n) for n in _DUET_PRIVATE_NAMES)
+
 _DUET_FAMILY_REF_RE = re.compile(
     r"\b("
     r"(?:Alex|Levant)(?:['\u2019]s)?\s+(?:family|wife|husband|spouse|partner|kids?|children|"
     r"daughters?|sons?|household|home|workspace|charger|routines?)"
     r"|(?:his|your|our)\s+(?:family|wife|husband|spouse|partner|kids?|children|daughters?|sons?)"
     r"|(?:the\s+household|the\s+kids?|the\s+children|the\s+daughters?|the\s+sons?)"
-    r"|Vilda|Stella|Felix|Svetlana|Nori|Emmy|Athena"
+    r"|" + _DUET_PRIVATE_NAMES_ALT +
     r")\b",
     re.I,
 )
@@ -63,7 +82,7 @@ _DUET_GENERIC_LINK_TOPIC_RE = re.compile(
 )
 
 _DUET_PERSONAL_NAME_RE = re.compile(
-    r"\b(?:Alex|Chris|Felix|Nori|Stella|Svetlana|Vilda|Emmy|Athena)\b",
+    r"\b(?:Alex|Chris|" + _DUET_PRIVATE_NAMES_ALT + r")\b",
     re.I,
 )
 

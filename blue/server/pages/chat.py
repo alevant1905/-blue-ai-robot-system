@@ -1039,6 +1039,8 @@ CHAT_HTML = """
         // Which robot this page belongs to. Drives the chat target, accent,
         // spoken voice, wake name, and physical head.
         const ROBOT = {{ robot_json|safe }};
+        // "secure_url" in data/household.json: where the microphone works.
+        const SECURE_URL = {{ (secure_url_json or '""')|safe }};
         try { if (ROBOT.accent) document.documentElement.style.setProperty('--blue', ROBOT.accent); } catch (e) {}
         const isVilda = blueDeviceTag() === 'ipad';
         let speakOn = isVilda;
@@ -2135,7 +2137,9 @@ CHAT_HTML = """
             }
             if (ok !== true) {
                 if (!window.isSecureContext) {
-                    addBubble('blue', 'Please open me at my secure address first: https://ai-workstation.tail211c96.ts.net/chat \\u2014 then the microphone will work.');
+                    addBubble('blue', SECURE_URL
+                        ? 'Please open me at my secure address first: ' + SECURE_URL + ' \\u2014 then the microphone will work.'
+                        : 'Please open me over https first \\u2014 then the microphone will work.');
                 } else {
                     addBubble('blue', 'This browser will not let me use the microphone.');
                 }

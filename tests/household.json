@@ -1,0 +1,12 @@
+{
+  "_about": "The household the test suite runs with (conftest.py points BLUE_HOUSEHOLD_FILE here). Made-up people and devices.",
+  "blue_email": "bluerobot@gmail.com",
+  "owner_emails": ["owner1905@gmail.com", "owner@yorku.ca", "owner@wlu.ca"],
+  "bcc_email": "owner1905@gmail.com",
+  "reminder_email": "",
+  "tailscale_ip_owner": {"100.71.1.9": "Vilda"},
+  "secure_url": "https://pc.example-tailnet.ts.net/chat",
+  "lan_access": true,
+  "private_names": ["Zephyrine"],
+  "wiki_contact": ""
+}

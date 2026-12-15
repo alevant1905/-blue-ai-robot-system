@@ -42,8 +42,10 @@ _QH_END = int(os.environ.get("BLUE_PROACTIVE_QUIET_END", "6"))
 
 # Email-fire path: when a reminder comes due, send an email to this address.
 # Independent of the in-memory queue / Ohbot path — works without the user
-# ever talking to Blue. Set BLUE_REMINDER_EMAIL='' to disable.
-REMINDER_EMAIL = os.environ.get("BLUE_REMINDER_EMAIL", "alevant1905@gmail.com")
+# ever talking to Blue. "reminder_email" (else "bcc_email") in
+# data/household.json; set BLUE_REMINDER_EMAIL='' to disable.
+from blue import household as _household
+REMINDER_EMAIL = _household.reminder_email()
 # Only fire emails if the reminder is due within this many seconds of now.
 # Tighter than the queue window so emails come AT the due time, not 15 min
 # early. The lower bound also caps how far back we'll fire after a restart —

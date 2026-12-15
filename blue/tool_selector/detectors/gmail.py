@@ -343,7 +343,7 @@ class GmailDetector(BaseDetector):
         if has_address or has_any_word(_EMAIL_NOUNS, msg_lower):
             send_signals['strong'].append('send to')
         # Only an instruction to Blue: "Stella said she would send the forms
-        # to alevant@yorku.ca" names an address and a send, and is neither.
+        # to alex@university.ca" names an address and a send, and is neither.
         if has_address and _SEND_IMPERATIVE_RE.search(msg_lower):
             send_signals['strong'].append('send')
 

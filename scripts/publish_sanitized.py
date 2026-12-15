@@ -51,10 +51,9 @@ repository are **placeholders**, not real values. Before running it, change:
 - `_USER_PROFILES`, `_DEVICE_OWNER` and `_CHAT_ONLY_USERS` in `bluetools.py` —
   who lives here and which device belongs to whom.
 - `config.py` — the household roster.
-- The Gmail addresses in `bluetools.py` (`GMAIL_USER_EMAIL`, `BLUE_OWN_EMAIL`,
-  `BLUE_BCC_EMAIL`); all three also read from environment variables.
-- The Tailscale hostname and IP in `blue/server/pages/chat.py` and
-  `bluetools.py`, if you use Tailscale to reach the server from a phone.
+- Email addresses, which Tailscale device belongs to whom, and the secure
+  chat address: copy `household.example.json` to `data/household.json` and
+  fill it in (see `blue/household.py`).
 
 Secrets are never stored in code: Gmail uses `credentials.json` / `token.pickle`
 (both gitignored) and the smart-home and music integrations read environment

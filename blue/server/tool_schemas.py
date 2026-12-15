@@ -805,7 +805,7 @@ RAW_TOOLS = [
         "type": "function",
         "function": {
             "name": "auto_reply_emails",
-            "description": "AUTONOMOUSLY scan Blue's own gmail inbox (alevantresearch@gmail.com) for personal emails and reply to every one. Anything that arrives there is by definition written to Blue. The tool skips no-reply senders, mailing lists, Promotions/Social/Updates/Forums categories, and Alex's own addresses. Each reply is BCC'd to Alex (alevant1905@gmail.com) so he has an audit copy. Use this when the user says things like 'check your email and reply', 'see if anyone wrote to you', 'answer your messages', 'handle your inbox'. DO NOT use this for: sending a brand-new email (use send_gmail), replying to one specific known email by query (use reply_gmail), or just reading the inbox (use read_gmail).",
+            "description": "AUTONOMOUSLY scan Blue's own gmail inbox for personal emails and reply to every one. Anything that arrives there is by definition written to Blue. The tool skips no-reply senders, mailing lists, Promotions/Social/Updates/Forums categories, and Alex's own addresses. Each reply is BCC'd to Alex so he has an audit copy. Use this when the user says things like 'check your email and reply', 'see if anyone wrote to you', 'answer your messages', 'handle your inbox'. DO NOT use this for: sending a brand-new email (use send_gmail), replying to one specific known email by query (use reply_gmail), or just reading the inbox (use read_gmail).",
             "parameters": {
                 "type": "object",
                 "properties": {

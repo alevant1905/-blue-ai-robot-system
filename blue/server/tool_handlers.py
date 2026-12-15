@@ -361,19 +361,19 @@ def _tool_auto_reply_emails(tool_name, tool_args):
     try:
         result_obj = json.loads(result)
         result_obj["_operation_type"] = "AUTO_REPLY_EMAILS"
+        owners = ", ".join(sorted(bt.BLUE_OWNER_ADDRESSES)) or "none configured"
         result_obj["_instruction"] = (
             "You just scanned Blue's own gmail inbox "
-            "(alevantresearch@gmail.com) and sent autonomous replies "
-            "to every personal email there. Summarise to the user: "
+            f"({bt.BLUE_OWN_EMAIL or 'his own account'}) and sent autonomous "
+            "replies to every personal email there. Summarise to the user: "
             "how many replies were sent, who they went to, and the "
             "subject lines. Note each reply is BCC'd to Alex at "
-            "alevant1905@gmail.com so he can read the full text "
-            "there. State ONLY what the tool result actually says — "
+            f"{bt.BLUE_BCC_EMAIL or 'his own address'} so he can read the "
+            "full text there. State ONLY what the tool result actually says — "
             "do NOT speculate about Blue's capabilities and do NOT "
             "claim Blue cannot do something the tool just did. Blue's "
-            "inbox is alevantresearch@gmail.com (NOT alevant1905@gmail.com, "
-            "alevant@yorku.ca or alevant@wlu.ca — those are Alex's "
-            "addresses)."
+            f"inbox is {bt.BLUE_OWN_EMAIL or 'his own account'} (NOT {owners} "
+            "— those are Alex's addresses)."
         )
         result = json.dumps(result_obj)
     except Exception:

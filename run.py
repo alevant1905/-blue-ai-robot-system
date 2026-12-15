@@ -141,6 +141,13 @@ def check_services(server):
     except Exception as e:
         print(f"   ❌ Documents: {e}")
 
+    # Addresses and devices (data/household.json)
+    try:
+        from blue import household
+        print(household.summary())
+    except Exception as e:
+        print(f"   ❌ Household settings: {e}")
+
     # The robots
     try:
         names = ", ".join(cfg["name"] for cfg in server.ROBOTS.values())

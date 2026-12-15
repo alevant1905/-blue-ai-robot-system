@@ -81,6 +81,8 @@ from email.utils import getaddresses
 # traceback in data/logs/swallowed.log (once a minute per place), changes
 # nothing else. See blue/logs.py.
 from blue.logs import swallowed as _swallowed
+# Addresses, devices and the secure URL: data/household.json, not the code.
+from blue import household as _household
 
 from blue_identity import (
     canonical_family_grounding_lines,
@@ -1816,8 +1818,10 @@ def _device_tag_from_user_agent(ua: str) -> str:
 # Stable Tailscale IPs identify a device even with no browser hint. Needed
 # because Tailscale Serve terminates HTTPS and proxies in from localhost (so
 # remote_addr looks local), while forwarding the real client IP in
-# X-Forwarded-For. Verified machine: ipad-2 = 100.71.165.19 (Vilda).
-_TAILSCALE_IP_OWNER = {"100.71.165.19": "Vilda"}
+# X-Forwarded-For. The map is "tailscale_ip_owner" in data/household.json
+# (Vilda's iPad, ipad-2, was pinned in the code until 2026-12-15, by which
+# time it had left the tailnet without anyone noticing).
+_TAILSCALE_IP_OWNER = dict(_household.get("tailscale_ip_owner"))
 
 
 def _forwarded_client_ip() -> str:
@@ -1914,8 +1918,8 @@ def _network_kind(addr: str) -> str:
 
 
 def _lan_access_allowed() -> bool:
-    return (os.environ.get("BLUE_LAN_ACCESS", "1").strip().lower()
-            not in ("0", "false", "no", "off"))
+    """BLUE_LAN_ACCESS, else "lan_access" in data/household.json (on)."""
+    return _household.lan_access()
 
 
 def _transport_is_encrypted() -> bool:
@@ -2731,7 +2735,7 @@ except Exception:
 
 GMAIL_TOKEN_FILE = "gmail_token.pickle"
 GMAIL_CREDENTIALS_FILE = "gmail_credentials.json"
-GMAIL_USER_EMAIL = "alevantresearch@gmail.com"
+GMAIL_USER_EMAIL = _household.blue_email()
 import threading as _gmail_threading
 _gmail_creds = None                       # shared OAuth credentials (lock-protected)
 _GMAIL_CREDS_LOCK = _gmail_threading.Lock()
@@ -7914,21 +7918,23 @@ def _execute_read_gmail(args: Dict[str, Any]) -> str:
 # ================================================================================
 
 # Every email Blue writes is BCC'd here so the user has an audit copy in
-# their inbox of everything that went out under their name.
-BLUE_BCC_EMAIL = "alevant1905@gmail.com"
+# their inbox of everything that went out under their name. "bcc_email" in
+# data/household.json.
+BLUE_BCC_EMAIL = _household.bcc_email()
 
 # Gmail label applied to inbound messages after Blue has answered them, so
 # the auto-reply loop never replies to the same email twice.
 BLUE_REPLIED_LABEL = "BlueReplied"
 
-_BLUE_BCC_RE = re.compile(r"\balevant1905@gmail\.com\b", re.IGNORECASE)
-
-
 def _ensure_blue_bcc(bcc: str) -> str:
     """Combine a user-supplied BCC list with the always-BCC address (deduped)."""
+    if not BLUE_BCC_EMAIL:
+        return bcc or ""
     if not bcc:
         return BLUE_BCC_EMAIL
-    if _BLUE_BCC_RE.search(bcc):
+    already = re.search(r"(?<![\w.+-])" + re.escape(BLUE_BCC_EMAIL) + r"(?![\w-])",
+                        bcc, re.IGNORECASE)
+    if already:
         return bcc
     return bcc.rstrip(", ").rstrip() + ", " + BLUE_BCC_EMAIL
 
@@ -8385,7 +8391,7 @@ def _execute_reply_gmail(args: Dict[str, Any]) -> str:
 # AUTO-REPLY: personal mail arriving at Blue's gmail inbox
 # ================================================================================
 #
-# Blue has his own gmail account (alevantresearch@gmail.com). Anything in
+# Blue has his own gmail account (BLUE_OWN_EMAIL). Anything in
 # that inbox from a real person is, by definition, written to Blue — no
 # greeting detector required. We just filter out:
 #   • automated senders (no-reply, mailing lists, List-Unsubscribe headers)
@@ -8397,7 +8403,7 @@ def _execute_reply_gmail(args: Dict[str, Any]) -> str:
 
 # Blue's own gmail address — kept here for documentation/prompting; Blue's
 # OAuth token decides which mailbox `userId='me'` actually points at.
-BLUE_OWN_EMAIL = os.environ.get("BLUE_OWN_EMAIL", "alevantresearch@gmail.com")
+BLUE_OWN_EMAIL = _household.blue_email()   # BLUE_OWN_EMAIL, else "blue_email"
 
 _BLUE_SKIP_SENDER_RE = re.compile(
     r"(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|noreply|postmaster|"
@@ -8407,8 +8413,8 @@ _BLUE_SKIP_SENDER_RE = re.compile(
 )
 
 # Addresses that should never trigger an autonomous reply. Empty by
-# default: now that Blue has his own inbox (alevantresearch@gmail.com),
-# mail from Alex's other accounts (alevant1905, yorku) to that inbox is
+# default: now that Blue has his own inbox, mail from Alex's other
+# accounts (personal gmail, university) to that inbox is
 # legitimate cross-account communication — that's the channel Alex uses
 # to write to Blue. The BlueReplied label dedups so there's no infinite
 # loop risk either way. Re-add specific addresses via the env var if a
@@ -8423,18 +8429,11 @@ BLUE_SELF_ADDRESSES = {
 # Fully-TRUSTED owner addresses. When a verified email comes from one of
 # these, Blue gets the SAME full tool access he has in chat (send mail,
 # control lights, set reminders, search the document library, …) instead
-# of the read-only public-info whitelist used for everyone else. Default
-# is Alex's personal gmail plus his York and Laurier addresses.
-# BLUE_OWNER_EMAILS REPLACES this default (it does not extend it), so an
-# override must list every address.
-BLUE_OWNER_ADDRESSES = {
-    a.strip().lower()
-    for a in os.environ.get(
-        "BLUE_OWNER_EMAILS",
-        "alevant1905@gmail.com,alevant@yorku.ca,alevant@wlu.ca",
-    ).split(",")
-    if a.strip()
-}
+# of the read-only public-info whitelist used for everyone else. The list
+# is "owner_emails" in data/household.json (Alex's personal gmail, York and
+# Laurier). BLUE_OWNER_EMAILS REPLACES it (it does not extend it), so an
+# override must list every address. No file: nobody is the owner by email.
+BLUE_OWNER_ADDRESSES = _household.owner_emails()
 
 
 _EMAIL_ADDR_RE = re.compile(r"[\w.+\-]+@[\w.\-]+\.\w+")
@@ -8445,7 +8444,7 @@ def _email_envelope_address(sender: str) -> str:
 
     A display name can say anything, including somebody else's address:
 
-        From: "alevant1905@gmail.com" <attacker@example.com>
+        From: "owner@gmail.com" <attacker@example.com>
 
     Only the addr-spec counts. A From line carrying more than one address is
     not a shape legitimate mail arrives in here, so it yields nothing rather
@@ -8502,7 +8501,7 @@ def _email_sender_is_owner(headers: List[Dict[str, str]], sender: str) -> bool:
     Three things are required, and the first two were once enough:
 
     1. The addr-spec - NOT the display name - is an owner address. A display
-       name is free text, so "alevant1905@gmail.com" <attacker@example.com>
+       name is free text, so "owner@gmail.com" <attacker@example.com>
        used to satisfy the check on its own (found 2026-08-19).
     2. Gmail's Authentication-Results stamp is present and shows no failure.
        Gmail adds it to every inbound message; its absence means this did not
@@ -8537,7 +8536,7 @@ def _should_skip_sender(sender: str, headers: List[Dict[str, str]] = None) -> bo
     if not sender:
         return True
     # Exact-match each address found in the From field against the
-    # self-address set so substrings like "not-alevant@..." don't trip it.
+    # self-address set so substrings like "not-owner@..." don't trip it.
     for found in _EMAIL_ADDR_RE.findall(sender):
         if found.lower() in BLUE_SELF_ADDRESSES:
             return True
@@ -16091,6 +16090,7 @@ def _render_chat_page(robot="blue"):
     html = render_template_string(
         CHAT_HTML, kid=kid, hf_sens=hf_sens,
         robot_name=cfg["name"], robot_json=json.dumps(robot_js),
+        secure_url_json=json.dumps(_household.get("secure_url")),
         continuity_href=(
             f"/continuity/{cfg.get('public_id', robot)}"
             if robot in _continuity_routes.ROBOTS else ""
@@ -16516,7 +16516,10 @@ _WIKI_TTL = 1800                 # re-consult the same subject after 30 min
 _WIKI_MAX_TEXT = 9000            # digest cap; per-turn windowing keeps prompts tight
 _WIKI_LANGS = {'en', 'fr', 'ru', 'el', 'da'}   # household languages WITH a Wikipedia edition
 # Wikipedia requires a descriptive User-Agent (it 403s blank/generic ones).
-_WIKI_UA = {'User-Agent': 'BlueRobot/1.0 (home assistant; alevantresearch@gmail.com)'}
+# The contact in it is "wiki_contact" in data/household.json.
+_WIKI_UA = {'User-Agent': 'BlueRobot/1.0 (home assistant'
+            + (f"; {_household.get('wiki_contact')}" if _household.get('wiki_contact') else "")
+            + ')'}
 
 
 def _wiki_subjects_for(topic: str):

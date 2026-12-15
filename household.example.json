@@ -1,0 +1,12 @@
+{
+  "_about": "Copy to data/household.json and fill in. Every key is optional. See blue/household.py.",
+  "blue_email": "robot@example.com",
+  "owner_emails": ["you@example.com", "you@work.example.org"],
+  "bcc_email": "you@example.com",
+  "reminder_email": "",
+  "tailscale_ip_owner": {"100.64.0.10": "Kid"},
+  "secure_url": "https://your-pc.your-tailnet.ts.net/chat",
+  "lan_access": true,
+  "private_names": [],
+  "wiki_contact": "robot@example.com"
+}
