@@ -19,6 +19,7 @@ so matching a live frame doesn't recompute enrolled faces every time.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import os
 import threading
 import urllib.request
@@ -107,7 +108,7 @@ def _download(url: str, dest: str, min_size: int) -> bool:
             if os.path.exists(tmp):
                 os.remove(tmp)
         except OSError:
-            pass
+            _swallowed()
         return False
 
 
@@ -358,7 +359,7 @@ def enroll_validate(image_path: str) -> Dict[str, Any]:
         try:
             eng._embed_cache[image_path] = (os.path.getmtime(image_path), emb)
         except OSError:
-            pass
+            _swallowed()
     return {"available": True, "face_found": emb is not None}
 
 

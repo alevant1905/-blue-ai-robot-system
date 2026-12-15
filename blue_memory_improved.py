@@ -16,6 +16,7 @@ Provides the interface expected by bluetools.py:
     - memory_system.get_memory_summary()
 """
 
+from blue.logs import swallowed as _swallowed
 import difflib
 import hashlib
 import json
@@ -1159,7 +1160,7 @@ class EnhancedMemorySystem:
                 (key, old_value, new_value, datetime.now().isoformat()),
             )
         except Exception:
-            pass
+            _swallowed()
 
     # ------------------------------------------------------------------ LLM-assisted extraction
 
@@ -1905,7 +1906,7 @@ class EnhancedMemorySystem:
                 for r in results:
                     r["created_at"] = created.get(r["id"])
             except Exception:
-                pass
+                _swallowed()
 
         # Re-rank: combine raw similarity with recency and access boosts.
         # A frequently-used or recently-accessed memory should beat an
@@ -1965,7 +1966,7 @@ class EnhancedMemorySystem:
                         # being buried. Memory should be durable, not fade out.
                         recency_boost = max(0.5, 1.0 - days_old / 365.0)
                     except Exception:
-                        pass
+                        _swallowed()
                 ac = m["access_count"] or 0
                 # Log-shape: 1 access = 0.2, 10 = 0.6, 100 = 1.0 (capped)
                 access_boost = min(1.0, (ac ** 0.5) / 10.0)
@@ -2557,7 +2558,7 @@ class EnhancedMemorySystem:
                     if (r["last_updated"] or "") < stale_before:
                         continue
                 except (IndexError, KeyError):
-                    pass
+                    _swallowed()
             if self._is_junk_fact(key, val):
                 continue
             # Skip facts about Blue itself — the <known_facts> block is for
@@ -2653,7 +2654,7 @@ class EnhancedMemorySystem:
             conn.commit()
             conn.close()
         except Exception:
-            pass
+            _swallowed()
 
     def _build_user_notes_block(self, limit: int = 10) -> str:
         """Surface explicit 'remember that ...' notes the user asked us to keep.
@@ -3071,7 +3072,7 @@ class EnhancedMemorySystem:
                 try:
                     collection.delete(ids=junk_ids)
                 except Exception:
-                    pass
+                    _swallowed()
             print(f"   [MEM-CLEAN] Deleted {len(junk_ids)} junk memories")
 
         conn.close()
@@ -3257,7 +3258,7 @@ class EnhancedMemorySystem:
                         self._index_memory(best["id"], kept["subject"], merged_content,
                                            kept["type"], json.loads(kept["tags"] or "[]"))
                 except Exception:
-                    pass
+                    _swallowed()
             if extra_access:
                 conn.execute(
                     "UPDATE memories SET access_count = access_count + ? WHERE id = ?",
@@ -3269,7 +3270,7 @@ class EnhancedMemorySystem:
                     try:
                         collection.delete(ids=[del_id])
                     except Exception:
-                        pass
+                        _swallowed()
             merged += len(ids_to_delete)
 
         # Pass 1: same subject, ignoring case. Not user notes: every one is
@@ -3351,7 +3352,7 @@ class EnhancedMemorySystem:
                 try:
                     collection.delete(ids=junk_ids)
                 except Exception:
-                    pass
+                    _swallowed()
 
             print(f"   [MEM-PRUNE] Removed {len(junk_ids)} junk memories "
                   f"(real memories kept — recall is durable)")
@@ -3478,7 +3479,7 @@ class EnhancedMemorySystem:
                         if summary:
                             return summary, topics_str
                     except (json.JSONDecodeError, TypeError, AttributeError):
-                        pass
+                        _swallowed()
         return self._fallback_summary(transcript)
 
     def _day_transcript(self, session_date: str) -> Tuple[str, int]:
@@ -3634,7 +3635,7 @@ class EnhancedMemorySystem:
                 try:
                     collection.delete(ids=ids)
                 except Exception:
-                    pass
+                    _swallowed()
 
     def backfill_session_memories(self) -> int:
         """One-shot: index every existing day-recap as a 'session' memory.
@@ -4244,7 +4245,7 @@ class EnhancedMemorySystem:
                         if abs((row_time - anchor_time).total_seconds()) > 20 * 60:
                             break
                     except (TypeError, ValueError):
-                        pass
+                        _swallowed()
                 content = re.sub(r"\s+", " ", row["content"] or "").strip()
                 pasted = row["role"] == "user" and is_bulk_paste(row["content"])
                 if pasted:
@@ -4906,7 +4907,7 @@ class EnhancedMemorySystem:
             try:
                 conn.close()
             except Exception:
-                pass
+                _swallowed()
 
     def update_rhythms_if_due(self) -> None:
         """Recompute rhythms at most every RHYTHM_UPDATE_INTERVAL seconds —
@@ -5401,7 +5402,7 @@ class EnhancedMemorySystem:
                         "confirmed": row["times_confirmed"] or 1,
                     })
             except sqlite3.OperationalError:
-                pass
+                _swallowed()
 
             # Recent contradictions (if table exists)
             contradictions: List[Dict[str, Any]] = []
@@ -5418,7 +5419,7 @@ class EnhancedMemorySystem:
                         "when": row["detected_at"],
                     })
             except sqlite3.OperationalError:
-                pass
+                _swallowed()
 
             # Estimate junk count (matches what cleanup would remove)
             junk_facts = 0

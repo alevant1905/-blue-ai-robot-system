@@ -6,6 +6,11 @@ Document management, indexing, and search.
 
 from __future__ import annotations
 
+try:
+    from blue.logs import swallowed as _swallowed
+except ImportError:  # loaded on its own, by file path, outside the repo
+    def _swallowed(note=""):
+        return None
 import base64
 import hashlib
 import json
@@ -46,7 +51,7 @@ def load_document_index() -> Dict:
             with open(DOCUMENT_INDEX_FILE, 'r') as f:
                 return json.load(f)
         except Exception:
-            pass
+            _swallowed()
     return {"documents": []}
 
 

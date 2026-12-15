@@ -20,6 +20,7 @@ old top-to-bottom order and reordering it changes which guard wins.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -387,7 +388,7 @@ def guard_identity(ctx) -> Optional[str]:
                     _fallback_hub.store.get_workspace().get("passes") or 0
                 )
         except Exception:
-            pass
+            _swallowed()
         _fallback_primary_topics = {
             "introduction": {
                 0: "continuity and J-space",

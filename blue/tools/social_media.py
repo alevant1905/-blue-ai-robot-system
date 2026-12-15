@@ -14,6 +14,7 @@ Features:
 - Content ideas and recommendations
 """
 
+from blue.logs import swallowed as _swallowed
 import datetime
 import json
 import os
@@ -351,7 +352,7 @@ class SocialMediaManager:
             try:
                 post.approval_status = ApprovalStatus(approval_status.lower())
             except ValueError:
-                pass
+                _swallowed()
         if hashtags is not None:
             post.hashtags = hashtags
 

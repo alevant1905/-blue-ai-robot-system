@@ -91,6 +91,8 @@ def test_run_server_reports_then_serves(monkeypatch, capsys):
     started = []
     monkeypatch.setattr(run, "check_services", lambda server: print("REPORT"))
     monkeypatch.setattr(run, "backup_status_line", lambda: "BACKUPS")
+    # The real one opens data/logs/crash.log in the repo.
+    monkeypatch.setattr(run, "start_crash_log", lambda: None)
     monkeypatch.setattr(run, "serve_app",
                         lambda app, host, port: served.append((app, host, port)))
     fake_proactive = types.SimpleNamespace(start=lambda: started.append(True))

@@ -77,6 +77,11 @@ from email.mime.base import MIMEBase
 from email import encoders
 from email.utils import getaddresses
 
+# Where `pass` used to be in an except block: records the error and its
+# traceback in data/logs/swallowed.log (once a minute per place), changes
+# nothing else. See blue/logs.py.
+from blue.logs import swallowed as _swallowed
+
 from blue_identity import (
     canonical_family_grounding_lines,
     class_audience,
@@ -120,7 +125,7 @@ import faulthandler
 try:
     faulthandler.enable()
 except Exception:
-    pass
+    _swallowed()
 
 # When run as a script (python bluetools.py), register this module under its
 # import name too, so extracted blue.server.* modules doing `import bluetools`
@@ -139,7 +144,7 @@ for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
-        pass
+        _swallowed()
 
 # Third-party
 import requests
@@ -1108,7 +1113,7 @@ def load_blue_facts(db_path: str = BLUE_FACTS_DB) -> Dict[str, str]:
         try:
             conn.close()
         except Exception:
-            pass
+            _swallowed()
     if facts:
         log.info(f"[MEM] loaded {len(facts)} core facts from {db_path}")
     _facts_cache["data"] = facts
@@ -1702,7 +1707,7 @@ def _load_or_create_secret_key() -> str:
             if existing:
                 return existing
     except Exception:
-        pass
+        _swallowed()
     val = _secrets.token_hex(32)
     try:
         with open(_SECRET_KEY_FILE, "w", encoding="utf-8") as f:
@@ -1724,7 +1729,7 @@ def _access_password() -> str:
             # stripped rather than read as part of the password.
             return open(_PASSWORD_FILE, encoding="utf-8-sig").read().strip()
     except Exception:
-        pass
+        _swallowed()
     return ""
 
 
@@ -2568,7 +2573,7 @@ def call_llm(
                     choice["delta"]["content"] = polished
     except Exception:
         # If polishing fails for any reason, fall back to the raw result.
-        pass
+        _swallowed("polish")
 
     return result
 
@@ -2638,7 +2643,7 @@ def _hue_bridge_alive(ip: str, timeout: float = 2.0) -> bool:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         except Exception:
-            pass
+            _swallowed()
         for proto in ("https", "http"):
             try:
                 r = requests.get(f"{proto}://{ip}/api/0/config", timeout=timeout, verify=False)
@@ -2647,7 +2652,7 @@ def _hue_bridge_alive(ip: str, timeout: float = 2.0) -> bool:
             except Exception:
                 continue
     except Exception:
-        pass
+        _swallowed()
     return False
 
 
@@ -2664,7 +2669,7 @@ def _discover_hue_bridge() -> str | None:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         except Exception:
-            pass
+            _swallowed()
         r = requests.get("https://discovery.meethue.com/", timeout=5)
         if r.status_code != 200:
             return None
@@ -3528,7 +3533,7 @@ def play_music(query: str, service: str = "youtube_music") -> str:
                 apply_mood_to_lights(mood)
                 light_sync_msg = f"\n💡 Lights synced to '{mood}' mood"
             except Exception:
-                pass
+                _swallowed()
 
         try:
             webbrowser.open(search_url)
@@ -3920,7 +3925,7 @@ def _save_visual_observation(description: str, observer: str = None):
                     h.update(chunk)
             img_hash = h.hexdigest()
         except Exception:
-            pass
+            _swallowed()
 
         # Extract known people mentioned in the description. Match the full
         # name OR the first name, with word boundaries — "Stella Andoff" must
@@ -4476,7 +4481,7 @@ def save_document_index(index: Dict):
         try:
             os.replace(DOCUMENT_INDEX_FILE, DOCUMENT_INDEX_FILE + '.bak')
         except Exception:
-            pass
+            _swallowed()
     os.replace(tmp, DOCUMENT_INDEX_FILE)
 
 
@@ -4699,7 +4704,7 @@ def register_uploaded_file(filepath: str, filename: str) -> dict:
         result = _idx(filepath, filename, doc_id=file_hash, folder=folder)
         indexed_in_rag = bool(result.get('success'))
     except Exception:
-        pass
+        _swallowed()
 
     index.setdefault('documents', []).append({
         'filename': filename,
@@ -4734,7 +4739,7 @@ def remove_document_from_index(filepath: str) -> bool:
                     removed_names.append(d['filename'])
                 continue
         except Exception:
-            pass
+            _swallowed()
         keep.append(d)
 
     if not removed_hashes and not removed_names:
@@ -4749,7 +4754,7 @@ def remove_document_from_index(filepath: str) -> bool:
         for h in removed_hashes:
             remove_document(h)
     except Exception:
-        pass
+        _swallowed()
 
     print(f"[WATCHER] Removed from index: {', '.join(removed_names)}")
     return True
@@ -4841,7 +4846,7 @@ def start_document_watcher():
             try:
                 remove_document_from_index(event.src_path)
             except Exception:
-                pass
+                _swallowed()
 
         def on_deleted(self, event):
             if event.is_directory:
@@ -4849,7 +4854,7 @@ def start_document_watcher():
             try:
                 remove_document_from_index(event.src_path)
             except Exception:
-                pass
+                _swallowed()
 
     try:
         os.makedirs(DOCUMENTS_FOLDER, exist_ok=True)
@@ -6654,7 +6659,7 @@ def _cam_hub_start() -> bool:
             cap.set(cv2.CAP_PROP_PAN, 0)
             cap.set(cv2.CAP_PROP_TILT, 0)
         except Exception:
-            pass
+            _swallowed()
         _CAM_HUB["cap"] = cap
         _CAM_HUB["zoom"] = 1.0
         _CAM_HUB["frame"] = None
@@ -6676,7 +6681,7 @@ def _cam_hub_loop():
                 try:
                     cap.release()
                 except Exception:
-                    pass
+                    _swallowed()
                 _CAM_HUB["cap"] = None
                 _CAM_HUB["frame"] = None
                 _CAM_HUB["jpeg"] = None
@@ -6818,7 +6823,7 @@ def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center
                 camera.set(cv2.CAP_PROP_PAN, 0)
                 camera.set(cv2.CAP_PROP_TILT, 0)
             except Exception:
-                pass
+                _swallowed()
 
             # Zoom BEFORE capture: use the camera's own zoom when the request is
             # centered (the in-camera zoom window is center-only); off-center
@@ -8926,7 +8931,7 @@ def _gather_owner_work_sources(query: str, pub_folders, max_total: int = 18) -> 
     try:
         _add(_se(query, max_chunks=8, max_per_doc=2))
     except Exception:
-        pass
+        _swallowed()
 
     chunks = chunks[:max_total]
     if not chunks:
@@ -9437,7 +9442,7 @@ def _identity_seed(robot="blue") -> str:
                     if txt and not txt.startswith('Error'):
                         return txt.strip()
     except Exception:
-        pass
+        _swallowed()
     return cfg["seed"]
 
 
@@ -9489,13 +9494,13 @@ def _gather_experiences(robot="blue") -> str:
             if facts:
                 parts.append(f"WHAT {name} KNOWS (facts):\n" + json.dumps(facts)[:1500])
         except Exception:
-            pass
+            _swallowed()
         try:
             ms = memory_system.get_memory_summary()
             if ms:
                 parts.append("MEMORY SUMMARY:\n" + str(ms)[:1500])
         except Exception:
-            pass
+            _swallowed()
         try:
             import sqlite3 as _sql
             conn = _sql.connect(memory_system.db_path, timeout=10)
@@ -9510,7 +9515,7 @@ def _gather_experiences(robot="blue") -> str:
                 recap = "\n".join(f"- {r['session_id']}: {r['summary']}" for r in rows)
                 parts.append("RECENT DAYS WITH THE FAMILY (session recaps):\n" + recap[:3000])
         except Exception:
-            pass
+            _swallowed()
 
     # What's been read — the shared library, excluding Alex's own publications
     # (those are Alex's voice, not the robot's reading).
@@ -9527,7 +9532,7 @@ def _gather_experiences(robot="blue") -> str:
         if titles:
             parts.append(f"WHAT {name} HAS BEEN READING (shared library):\n" + ", ".join(titles[:40]))
     except Exception:
-        pass
+        _swallowed()
 
     return "\n\n".join(parts)
 
@@ -9669,7 +9674,7 @@ def _voice_note(robot="blue", speaking_to_alex=False) -> str:
                 + close + p
             )
     except Exception:
-        pass
+        _swallowed()
     return ""
 
 
@@ -10367,7 +10372,7 @@ def _start_email_autoreply_loop():
                         flush=True,
                     )
                 except Exception:
-                    pass
+                    _swallowed()
             except Exception as e:
                 print(f"[AUTO-REPLY] loop error: {e}", flush=True)
             _t.sleep(interval_sec)
@@ -10428,7 +10433,7 @@ def execute_tool(tool_name: str, tool_args: Dict[str, Any]) -> str:
                 return json.dumps({"success": False,
                                    "error": "That isn't available on this device."})
         except Exception:
-            pass
+            _swallowed()
 
     state = get_conversation_state()
 
@@ -11434,7 +11439,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                             _vision_queue.add_image(_p, os.path.basename(_p),
                                                     is_camera=False, force=True)
                         except Exception:
-                            pass
+                            _swallowed()
                 if _vision_queue.has_images():
                     _reattached = True
                     print("   [VISION] re-attached recent image for a follow-up")
@@ -12412,7 +12417,7 @@ def call_lm_studio(messages: List[Dict], include_tools: bool = True, force_tool:
                 try:
                     _reset()
                 except Exception:
-                    pass
+                    _swallowed()
             if _forced_call:
                 # A forced call's answer is the call. Any text it writes is a
                 # failure the loop deals with, never a draft to show: on 10-05
@@ -12691,7 +12696,7 @@ def _build_focus_block() -> str:
             if any(fol == f or fol.startswith(f + '/') for f in folders):
                 all_focused.append(fn)
     except Exception:
-        pass
+        _swallowed()
 
     # CONTENT, not just names. Conversational turns never run search_documents
     # (the selector says "no tool needed" and the local model rarely self-calls
@@ -13078,7 +13083,7 @@ def _place_current_fresh(place: Dict) -> Optional[str]:
             if datetime.now() - set_at > timedelta(hours=_PLACE_OVERRIDE_TTL_HRS):
                 return None
         except Exception:
-            pass
+            _swallowed()
     return cur
 
 
@@ -14955,7 +14960,7 @@ def _chat_system_message(conversation_messages, *, robot, user_name,
         if _bn and not _is_kid and isinstance(system_msg, dict):
             system_msg = {"role": "system", "content": (system_msg.get("content", "") + _bn)}
     except Exception:
-        pass
+        _swallowed()
 
     # Tell Blue who is actually speaking when it isn't Alex. The facts/pronoun
     # blocks above all describe Alex (the owner); without this note Blue assumes
@@ -15149,7 +15154,7 @@ def _chat_system_message(conversation_messages, *, robot, user_name,
             conversation_messages = [conversation_messages[0]] + conversation_messages[-(max_ctx - 1):]
     except Exception:
         # If any error occurs while trimming, proceed without trimming
-        pass
+        _swallowed("context trim")
     return conversation_messages
 
 def _pin_short_turn_note(conversation_messages, note) -> None:
@@ -15970,7 +15975,7 @@ def stt():
         try:
             os.remove(tmp_path)
         except Exception:
-            pass
+            _swallowed()
 
 
 @app.route('/camera/stream')
@@ -16028,7 +16033,7 @@ def camera_ptz():
                     cap.set(cv2.CAP_PROP_PAN, 0)
                     cap.set(cv2.CAP_PROP_TILT, 0)
                 except Exception:
-                    pass
+                    _swallowed()
         if look:
             if look != 'center' and _CAM_HUB["zoom"] <= 1.01:
                 _CAM_HUB["zoom"] = _set_camera_hardware_zoom(cap, 2.0)
@@ -16046,12 +16051,12 @@ def camera_ptz():
                     cap.set(cv2.CAP_PROP_TILT,
                             max(-10.0, min(10.0, cur + (step if look == 'up' else -step))))
             except Exception:
-                pass
+                _swallowed()
         try:
             out["pan"] = cap.get(cv2.CAP_PROP_PAN)
             out["tilt"] = cap.get(cv2.CAP_PROP_TILT)
         except Exception:
-            pass
+            _swallowed()
         out["zoom"] = _CAM_HUB["zoom"]
     return jsonify(out)
 
@@ -16068,7 +16073,7 @@ def _render_chat_page(robot="blue"):
     try:
         kid = _identify_user_from_request() in _CHAT_ONLY_USERS
     except Exception:
-        pass
+        _swallowed()
     try:
         hf_sens = float(blue_head.get_head(robot).get_calibration().get("hf_sensitivity", 5))
     except Exception:
@@ -16150,7 +16155,7 @@ def _duet_documents():
             seen.add(fn)
             out.append({"filename": fn, "folder": _safe_rel_folder(d.get('folder', '')) or ""})
     except Exception:
-        pass
+        _swallowed()
     out.sort(key=lambda x: (x["folder"].lower(), x["filename"].lower()))
     return out
 
@@ -16221,7 +16226,7 @@ def _fetch_youtube_transcript(video_id: str):
             if txt:
                 return txt, None
         except Exception:
-            pass
+            _swallowed()
         return None, f"no transcript/captions available ({e.__class__.__name__})"
 
 
@@ -16803,7 +16808,7 @@ def _duet_mail_plain_body(payload) -> str:
         if 'data' in (payload.get('body') or {}):
             return base64.urlsafe_b64decode(payload['body']['data']).decode('utf-8', errors='replace')
     except Exception:
-        pass
+        _swallowed()
     return ""
 
 
@@ -18306,7 +18311,7 @@ def chat_completions():
             try:
                 _continuity_routes.cancel_turn()
             except Exception:
-                pass
+                _swallowed()
         print(f"[ERROR] Error: {e}")
         import traceback
         traceback.print_exc()
@@ -18318,7 +18323,7 @@ def chat_completions():
         try:
             _stream_routes.close_stream(_stream_id)
         except Exception:
-            pass
+            _swallowed()
 
 
 # ===== Memory/health/stats/home/RAG endpoints ===== (routes live in blue/server/routes/system.py)
@@ -18683,7 +18688,7 @@ def polish_response_for_conversation(response: str, conversation_messages: List[
             parts = _re.split(r'(?<=[.!?])\s+', shortened)
             shortened = " ".join(parts[:2]).strip()
     except Exception:
-        pass
+        _swallowed()
 
     # No injected openers. "Alright —/Got it —/Okay —" claimed an
     # acknowledgement of nothing and lower-cased what followed: "Okay — i am
@@ -18699,6 +18704,6 @@ def polish_response_for_conversation(response: str, conversation_messages: List[
             if len(conv_state.recent_phrases) > 30:
                 conv_state.recent_phrases = conv_state.recent_phrases[-30:]
     except Exception:
-        pass
+        _swallowed()
 
     return final_text

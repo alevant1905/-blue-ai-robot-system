@@ -16,6 +16,7 @@ it works before you ever ask Blue for a paper.
 Run it again any time to update or replace the stored sign-in.
 """
 
+from blue.logs import swallowed as _swallowed
 import getpass
 import io
 import json
@@ -37,7 +38,7 @@ def _write_credentials(creds: dict):
     try:
         os.chmod(CRED_FILE, 0o600)  # owner-only on Mac/Linux; harmless on Windows
     except Exception:
-        pass
+        _swallowed()
     print(f"\n✅ Saved to {CRED_FILE}")
     print("   (gitignored — your sign-in stays on this computer)")
 

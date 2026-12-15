@@ -4,6 +4,7 @@
 All shared state stays in bluetools and is read via bt.<name> at
 request time.
 """
+from blue.logs import swallowed as _swallowed
 import bluetools as bt
 from blue.server.pages.system import INDEX_HTML
 from flask import render_template_string, Response, jsonify, request
@@ -61,7 +62,7 @@ def register(app):
                         2,
                     )
                 except Exception:
-                    pass
+                    _swallowed()
                 return jsonify({
                     "status": "success",
                     "enhanced": True,

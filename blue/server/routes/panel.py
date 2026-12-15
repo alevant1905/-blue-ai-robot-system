@@ -24,6 +24,7 @@ is exactly how a discussion of photographs ends up firing the real camera.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import json
 import random
 import re
@@ -246,7 +247,7 @@ def _library_documents() -> List[Dict[str, str]]:
         try:
             return list(getter())
         except Exception:
-            pass
+            _swallowed()
     out: List[Dict[str, str]] = []
     seen = set()
     try:
@@ -588,7 +589,7 @@ def _continuity_context(robot: str, query: str, recall_query: str = "") -> str:
         try:
             parts.append(str(now_builder()))
         except Exception:
-            pass
+            _swallowed()
     parts.extend(_long_term_memory(robot, query, recall_query))
     # Gate the canonical family block on the live utterance only: an older
     # transcript line about the kids must not force it onto an unrelated turn.

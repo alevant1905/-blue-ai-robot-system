@@ -4,6 +4,7 @@ Shared state (VISUAL_MEMORY_AVAILABLE, get_visual_memory, VISUAL_REF_DIR,
 FACE_RECOGNITION_AVAILABLE, FACE_ENGINE, execute_tool, _vision_queue)
 stays in bluetools and is read via `bt.<name>` at request time.
 """
+from blue.logs import swallowed as _swallowed
 import json
 import os
 
@@ -184,7 +185,7 @@ def register(app):
             try:
                 bt._vision_queue.clear()
             except Exception:
-                pass
+                _swallowed()
             return jsonify({"success": True, **_face_enrollment_feedback(etype, dest)})
         except Exception as e:
             return jsonify({"success": False, "message": str(e)}), 500

@@ -29,6 +29,7 @@ filled the GPU). apply_context reloads it at a new size when he changes it.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import json
 import os
 import re
@@ -109,7 +110,7 @@ def remember(model_id: Any, context_length: Any = None) -> None:
         tmp.write_text(json.dumps(new, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
-        pass  # still remembered for this run
+        _swallowed()  # still remembered for this run
     with _lock:
         _cache.update(path=str(path), record=new)
 
@@ -165,7 +166,7 @@ def post(url: str, payload: Any, **kwargs: Any):
     try:
         response.close()
     except Exception:
-        pass
+        _swallowed()
     ctx = model_settings.context_length()
     if ctx:
         print(f"   [LM] no model loaded: loading {model} at {ctx:,} tokens",
@@ -210,7 +211,7 @@ def loaded_models(base: str, timeout: float = 5) -> Optional[List[Dict[str, Any]
                                 "context_length": ctx if isinstance(ctx, int) else None})
             return out
     except (requests.RequestException, ValueError, AttributeError):
-        pass
+        _swallowed()
     # Older LM Studio: the v0 list says which models are loaded, one each.
     try:
         r = requests.get(f"{base}/api/v0/models", timeout=timeout)

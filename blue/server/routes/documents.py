@@ -8,6 +8,7 @@ __main__ block — bluetools calls this from that same position, so under
 while under run.py imports everything registers as before.
 All shared helpers/state stay in bluetools, read via bt.<name>.
 """
+from blue.logs import swallowed as _swallowed
 import os
 import re
 
@@ -142,12 +143,12 @@ def register(app):
                         try:
                             os.remove(filepath)
                         except OSError:
-                            pass
+                            _swallowed()
                     try:
                         from blue.tools.rag import remove_document
                         remove_document(doc.get('hash', ''))
                     except Exception:
-                        pass
+                        _swallowed()
                     deleted = True
                 else:
                     kept.append(doc)

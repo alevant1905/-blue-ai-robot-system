@@ -26,6 +26,7 @@ Compaction is fully deterministic — no LLM — so it can never fabricate or
 distort a conversation while "summarizing" it.
 """
 
+from blue.logs import swallowed as _swallowed
 import glob
 import html
 import os
@@ -280,7 +281,7 @@ def compact_ocf_file(path: str = None) -> dict:
             stats["status"] = "skipped_concurrent_write"
             return stats
     except Exception:
-        pass
+        _swallowed()
 
     out = (b"\xef\xbb\xbf" if bom else b"") + new_raw.encode("utf-8")
     try:

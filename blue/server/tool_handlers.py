@@ -22,6 +22,7 @@ Two conventions carried over from the chain:
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import json
 import os
 from typing import Callable, Dict, Optional
@@ -144,7 +145,7 @@ def _tool_search_documents(tool_name, tool_args):
             return "\n".join(response_parts) if response_parts else "Found documents."
     except (json.JSONDecodeError, TypeError):
         # Not JSON or not our special format - return as-is
-        pass
+        _swallowed()
 
     return result
 
@@ -275,7 +276,7 @@ def _tool_read_paper(tool_name, tool_args):
         else:
             print(f"   [WARN] Paper fetch failed: {_rp.get('error')}")
     except Exception:
-        pass
+        _swallowed()
     return result
 
 
@@ -309,7 +310,7 @@ def _tool_browse_website(tool_name, tool_args):
         else:
             print(f"   [ERROR] Browse failed: {result_obj.get('error', 'Unknown error')}")
     except Exception:
-        pass
+        _swallowed()
     return result
 
 
@@ -322,7 +323,7 @@ def _tool_read_gmail(tool_name, tool_args):
         result_obj["_instruction"] = "You just READ emails. User asked to check/read, NOT to reply or send."
         result = json.dumps(result_obj)
     except Exception:
-        pass
+        _swallowed()
     print(f"   [OK] Gmail READ completed")
     return result
 
@@ -336,7 +337,7 @@ def _tool_send_gmail(tool_name, tool_args):
         result_obj["_instruction"] = "You just SENT a new email. User asked to send, NOT to read or reply."
         result = json.dumps(result_obj)
     except Exception:
-        pass
+        _swallowed()
     print(f"   [OK] Gmail SEND completed")
     return result
 
@@ -350,7 +351,7 @@ def _tool_reply_gmail(tool_name, tool_args):
         result_obj["_instruction"] = "You just REPLIED to emails. User asked to reply/respond, NOT to just read."
         result = json.dumps(result_obj)
     except Exception:
-        pass
+        _swallowed()
     print(f"   [OK] Gmail REPLY completed")
     return result
 
@@ -376,7 +377,7 @@ def _tool_auto_reply_emails(tool_name, tool_args):
         )
         result = json.dumps(result_obj)
     except Exception:
-        pass
+        _swallowed()
     print(f"   [OK] Gmail AUTO-REPLY completed")
     return result
 

@@ -11,6 +11,7 @@ or self-modelling creates subjective experience.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import json
 import os
 import re
@@ -913,7 +914,7 @@ def _enforce_workspace_invariants(workspace: str, robot_name: str) -> str:
         try:
             robot = bt._robot_id(robot)
         except Exception:
-            pass
+            _swallowed()
     if robot not in _SEEDS:
         return workspace
     lines = _workspace_lines(workspace)
@@ -1329,7 +1330,7 @@ class RobotContinuity:
                     "false_document_refusal",
                 )
         except Exception:
-            pass
+            _swallowed()
         try:
             others = [
                 cfg["name"] for key, cfg in bt.ROBOTS.items()
@@ -1609,7 +1610,7 @@ class RobotContinuity:
                 if isinstance(people, list):
                     participants = [str(name) for name in people]
             except (TypeError, ValueError):
-                pass
+                _swallowed()
             episode = self.store.append_episode(
                 kind="perception",
                 source="visual_memory",

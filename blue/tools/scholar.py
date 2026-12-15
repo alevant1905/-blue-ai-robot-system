@@ -31,6 +31,7 @@ for reading in the browser.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import io
 import json
 import os
@@ -625,7 +626,7 @@ def execute_get_paper(args: dict) -> str:
             if hits and hits[0].get("doi"):
                 doi = hits[0]["doi"]
         except Exception:
-            pass
+            _swallowed()
         if not doi:
             return json.dumps({
                 "success": False,
@@ -736,7 +737,7 @@ def _load_credentials() -> dict:
             if data.get(k):
                 creds[k] = str(data[k]).strip()
     except Exception:
-        pass
+        _swallowed()
     for env, key in (("WLU_LIBRARY_USER", "user"),
                      ("WLU_LIBRARY_PASS", "pass"),
                      ("WLU_PROXY_COOKIE", "cookie")):
@@ -957,7 +958,7 @@ def _extract_fulltext(getter, url: str, max_chars: int) -> Optional[dict]:
                         return {"text": text, "final_url": pdf_final,
                                 "format": "pdf", "pdf_bytes": pdf_body}
             except Exception:
-                pass
+                _swallowed()
             break
 
     # Fall back to the page's own text (many journals serve full HTML).
@@ -992,7 +993,7 @@ def _save_to_library(title: str, doi: Optional[str], fulltext: dict) -> Optional
             from .rag import index_document
             index_document(path, os.path.basename(path), folder="Papers")
         except Exception:
-            pass
+            _swallowed()
         return path
     except Exception:
         return None
@@ -1028,7 +1029,7 @@ def execute_read_paper(args: dict) -> str:
             if hits and hits[0].get("doi"):
                 doi = hits[0]["doi"]
         except Exception:
-            pass
+            _swallowed()
         if not doi:
             return json.dumps({
                 "success": False,
@@ -1047,7 +1048,7 @@ def execute_read_paper(args: dict) -> str:
                 year = norm.get("year")
                 venue = norm.get("venue")
         except Exception:
-            pass
+            _swallowed()
 
     target = url or _doi_url(doi)
     fulltext = None

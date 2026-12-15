@@ -29,6 +29,16 @@ it, and the harness loads it by file path.
 
 from __future__ import annotations
 
+import sys
+
+
+def _swallowed(note=""):
+    """blue.logs.swallowed once the server has loaded it, else nothing.
+    This module stays stdlib-only and never imports the blue package
+    itself (see blue/logs.py)."""
+    logs = sys.modules.get("blue.logs")
+    if logs is not None:
+        logs.swallowed(note, _depth=2)
 import re
 from datetime import date, datetime, timedelta, tzinfo
 from typing import (Any, Iterable, List, Mapping, NamedTuple, Optional,
@@ -676,7 +686,7 @@ def asked_date_lines(text: str, today: Optional[date] = None) -> List[str]:
                 if (day < today) if back else (day >= today):
                     break
             except ValueError:
-                pass
+                _swallowed()
             month += -1 if back else 1
             if month > 12:
                 year, month = year + 1, 1

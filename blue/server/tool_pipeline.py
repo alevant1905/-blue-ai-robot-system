@@ -24,6 +24,7 @@ against the originals.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import re
 import json
 from datetime import datetime, timedelta
@@ -1891,7 +1892,7 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                             reminder += " Compose a personalized reply referencing specific details from their message."
                         conversation_messages.append({"role": "user", "content": reminder})
                 except Exception:
-                    pass
+                    _swallowed()
 
         if iteration == 1:
             # A read the model asked for ("isnt there another reading too?",

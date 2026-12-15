@@ -14,6 +14,7 @@ and `_drifts_off_topic` rejects lines that fall back into it anyway.
 
 from __future__ import annotations
 
+from blue.logs import swallowed as _swallowed
 import json
 import os
 import random
@@ -893,7 +894,7 @@ def _build_messages(
         try:
             situation.append(now_builder())
         except Exception:
-            pass
+            _swallowed()
     try:
         from blue.server.routes import continuity
         memory_builder = getattr(continuity, "conversation_memory_block", None)
@@ -1155,7 +1156,7 @@ def _extract_uploaded_pdf(file_storage: Any) -> tuple[str, str]:
         try:
             os.remove(temp_path)
         except OSError:
-            pass
+            _swallowed()
 
 
 def register(app) -> None:

@@ -205,6 +205,7 @@ def run_server():
 
     import bluetools
 
+    start_crash_log()
     check_services(bluetools)
     print(backup_status_line())
     print_usage()
@@ -233,9 +234,31 @@ def run_server():
         serve_app(bluetools.app, bind_host, port)
 
 
+def start_logs() -> None:
+    """Keep what the console shows (data/logs/blue.log, rotated) and the
+    errors that used to be swallowed silently (data/logs/swallowed.log)."""
+    try:
+        from blue.logs import install_console_log
+        path = install_console_log()
+        print(f"   Logging to {path} (and swallowed errors to swallowed.log)")
+    except Exception as e:
+        print(f"   ⚠️  Could not start the log file: {e}")
+
+
+def start_crash_log() -> None:
+    """After bluetools has switched faulthandler on: its stack dumps go to
+    data/logs/crash.log, where they outlive the console window."""
+    try:
+        from blue.logs import enable_crash_log
+        print(f"   Crash traces go to {enable_crash_log()}")
+    except Exception as e:
+        print(f"   ⚠️  Could not open the crash log: {e}")
+
+
 def main():
     """Main entry point."""
     fix_console_encoding()
+    start_logs()
     print_banner()
 
     if not check_modular_imports():

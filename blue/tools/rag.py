@@ -5,6 +5,7 @@ ChromaDB-based document retrieval for PDF and text documents.
 Uses ChromaDB's built-in embedding model (all-MiniLM-L6-v2 via onnxruntime).
 """
 
+from blue.logs import swallowed as _swallowed
 import hashlib
 import os
 import threading
@@ -185,7 +186,7 @@ def index_document(filepath: str, filename: str, doc_id: str = None,
                 collection.delete(ids=existing["ids"])
                 print(f"   [RAG] Removed {len(existing['ids'])} old chunks for {filename}")
         except Exception:
-            pass
+            _swallowed()
 
         # Batch the add() so huge documents emit progress instead of looking hung.
         batch_size = 128
@@ -486,7 +487,7 @@ def get_stats() -> Dict:
                 if meta:
                     unique_docs.add(meta.get("filename", "unknown"))
         except Exception:
-            pass
+            _swallowed()
 
     return {
         "available": True,

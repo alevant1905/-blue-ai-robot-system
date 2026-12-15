@@ -23,6 +23,7 @@ Back-compat: the original module-level API (`head.look(...)`, `head.init()`,
 instance, so every existing `blue_head.*` call site keeps working unchanged.
 """
 
+from blue.logs import swallowed as _swallowed
 import importlib.util
 import json
 import os
@@ -407,7 +408,7 @@ class RobotHead:
                     try:
                         self._calibration["centers"][int(k)] = float(_clip(float(v), _MIN_POS, _MAX_POS))
                     except Exception:
-                        pass
+                        _swallowed()
                 if "auto_movement" in data:
                     self._calibration["auto_movement"] = bool(data["auto_movement"])
                 for k in ("lip_invert_top", "lip_invert_bottom", "eye_swap_rg"):
@@ -418,18 +419,18 @@ class RobotHead:
                         try:
                             self._calibration[k] = float(_clip(float(data[k]), 0, 10))
                         except Exception:
-                            pass
+                            _swallowed()
                 for k in ("lip_top_range", "lip_bottom_range"):
                     if k in data:
                         try:
                             self._calibration[k] = float(_clip(float(data[k]), 0.2, 5.0))
                         except Exception:
-                            pass
+                            _swallowed()
                 if "lip_speed" in data:
                     try:
                         self._calibration["lip_speed"] = float(_clip(float(data["lip_speed"]), 1.0, 10.0))
                     except Exception:
-                        pass
+                        _swallowed()
                 md = str(data.get("lip_drive", "")).strip().lower()
                 if md in ("both", "top", "bottom", "jaw"):
                     self._calibration["lip_drive"] = "bottom" if md == "jaw" else md
@@ -739,7 +740,7 @@ class RobotHead:
                         try:
                             ser.close()
                         except Exception:
-                            pass
+                            _swallowed()
             except Exception as e:
                 _log(f"[{self.name}] close() error: {e!r}")
         self._initialized = False
@@ -794,7 +795,7 @@ class RobotHead:
         try:
             ia[int(motor)] = False
         except Exception:
-            pass
+            _swallowed()
 
     def _move_internal(self, motor: int, pos: float, speed: float = 5.0) -> bool:
         """Write to a motor; assumes init() ran and we want the raw pos. Does not
@@ -1340,7 +1341,7 @@ class PicohHead(RobotHead):
                     picoh.setEyeShape("Eyeball")
                     picoh.baseColour(0, 0, 0)
             except Exception:
-                pass
+                _swallowed()
             for motor in self.supported_motors:
                 self._move_internal(motor, self.center(motor), speed=3.0)
             _log(f"[{self.name}] Picoh connected on {target} and parked at neutral.")
@@ -1364,7 +1365,7 @@ class PicohHead(RobotHead):
                         try:
                             ser.close()
                         except Exception:
-                            pass
+                            _swallowed()
             except Exception as e:
                 _log(f"[{self.name}] Picoh close() error: {e!r}")
         self._initialized = False
@@ -1544,7 +1545,7 @@ def close_all():
         try:
             h.close()
         except Exception:
-            pass
+            _swallowed()
 
 
 def detect_boards():

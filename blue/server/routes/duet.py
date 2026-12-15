@@ -8,6 +8,7 @@ mode — and is read via bt.<name> at request time.
 declared; `duet_reflect` and `duet_turn` are not, so they live at module level
 above it and are registered by hand.
 """
+from blue.logs import swallowed as _swallowed
 import base64
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -650,7 +651,7 @@ def _duet_normalize_bearing(text: str) -> str:
                         for field in _DUET_NORMAL_BEARING_FIELDS if field in upper
                     )
         except (TypeError, ValueError):
-            pass
+            _swallowed()
     field_names = "|".join(_DUET_NORMAL_BEARING_FIELDS)
     field_re = re.compile(
         rf"(?:^|\s)(?:\d+[.)]\s*|[-*+]\s*)?\*{{0,2}}"
@@ -1434,7 +1435,7 @@ def _duet_read_load():
         if isinstance(data, dict):
             _DUET_READ_CACHE.update(data)
     except Exception:
-        pass
+        _swallowed()
 
 
 def _duet_read_save():
@@ -1460,7 +1461,7 @@ def _duet_reading_file(filename: str) -> str:
                     return fp
                 break
     except Exception:
-        pass
+        _swallowed()
     alt = os.path.join(bt.DOCUMENTS_FOLDER, filename)
     return alt if os.path.exists(alt) else ""
 
@@ -2733,7 +2734,7 @@ def duet_reflect():
             _dgs = [g for g in (_duet_reading_digest(fn) for fn in _src_all[:4]) if g]
             src_digests = "\n\n".join(_dgs)[:2600]
         except Exception:
-            pass
+            _swallowed()
     if src_titles:
         ask += ("They have done reading for this discussion: " + ", ".join(src_titles) +
                 ". Treat those selected readings as the only library material in play, but keep "
@@ -3676,7 +3677,7 @@ def _duet_turn_memory_context(req: _DuetTurnRequest) -> str:
             if vis_block:
                 sys_p += "\n\n" + vis_block
         except Exception:
-            pass
+            _swallowed()
     return sys_p
 
 
@@ -5505,7 +5506,7 @@ def register(app):
                     service.users().messages().modify(
                         userId='me', id=d['id'], body={'addLabelIds': [label_id]}).execute()
             except Exception:
-                pass
+                _swallowed()
             print(f"   [DUET-MAIL] replied to {to}: {reply_subject}")
             return jsonify({"ok": True})
         except Exception as e:

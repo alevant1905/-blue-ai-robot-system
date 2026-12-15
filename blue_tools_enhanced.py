@@ -5,6 +5,7 @@ bluetools.py:_execute_tool_internal via Manager.method(**tool_args).
 Storage: SQLite at data/enhanced.db. Created on first call.
 """
 
+from blue.logs import swallowed as _swallowed
 import os
 import re
 import math
@@ -159,7 +160,7 @@ def _migrate_reminders_columns() -> None:
             with _DB_LOCK, _conn() as c:
                 c.execute(stmt)
         except sqlite3.OperationalError:
-            pass
+            _swallowed()
 
     # Backfill: before `archived` existed, archive_past_oneoffs expressed
     # "past" by setting completed = 1. Reconstruct the flag for those rows so
@@ -177,7 +178,7 @@ def _migrate_reminders_columns() -> None:
             )
             c.commit()
     except sqlite3.OperationalError:
-        pass
+        _swallowed()
 
 
 _migrate_reminders_columns()
@@ -1603,7 +1604,7 @@ class TimerManager:
             from plyer import notification
             notification.notify(title="Timer", message=label, timeout=5)
         except Exception:
-            pass
+            _swallowed()
 
     @staticmethod
     def set_timer(duration_minutes: int, label: str = "") -> Dict[str, Any]:
