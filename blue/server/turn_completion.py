@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 
 import bluetools as bt
 from blue.server import runaway as _runaway
-from blue_identity import _ASKS_OR_GREETS_RE, _USER_CORRECTION_CUE_RE
+from blue_identity import _ASKS_OR_GREETS_RE
 from blue_reply_text import (cut_self_talk, has_tool_markup,
                              strip_block_citations, strip_reasoning_tags)
 

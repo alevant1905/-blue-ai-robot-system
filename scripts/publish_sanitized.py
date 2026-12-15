@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import py_compile
 import re
 import shutil
@@ -34,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 TEXT_SUFFIXES = {
     ".py", ".md", ".txt", ".css", ".js", ".json", ".ps1", ".html", ".cfg",

@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from collections import deque
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import quote_plus, urljoin, urlsplit
 
 import requests

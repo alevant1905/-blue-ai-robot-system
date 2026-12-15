@@ -15,15 +15,14 @@ Features:
 """
 
 import datetime
-import hashlib
 import json
 import os
 import re
 import sqlite3
 import uuid
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 # ================================================================================
 # CONFIGURATION

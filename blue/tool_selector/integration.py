@@ -8,7 +8,6 @@ seamless integration with existing code.
 from typing import Dict, List, Optional, Tuple
 
 from .selector import ImprovedToolSelector
-from .models import ToolIntent, ToolSelectionResult
 
 
 def integrate_with_existing_system(

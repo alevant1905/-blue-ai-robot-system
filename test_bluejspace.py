@@ -873,11 +873,21 @@ def test_preemption_predicate_flips_when_a_turn_takes_the_model():
     assert should_cancel(), "a foreground turn wants the model"
 
 
+def _abandonable_chat(messages, should_cancel, max_tokens=None):
+    """What LMStudioClient.chat in bluetools.py does when given should_cancel:
+    the callable stays in Python and the payload goes to stream_abandonable.
+    (The real bluetools is replaced by a fake in this module.)"""
+    from blue.llm import stream_abandonable
+
+    payload = {"model": "local-model", "messages": messages}
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    return stream_abandonable("http://127.0.0.1:9/v1/chat/completions",
+                              payload, 30, should_cancel)
+
+
 def test_abandonable_call_never_sends_the_callback_to_lm_studio(monkeypatch):
     """should_cancel is a python callable, not a payload field."""
-    from blue.llm import LMStudioClient
-
-    client = LMStudioClient()
     captured = {}
 
     class Response:
@@ -904,10 +914,10 @@ def test_abandonable_call_never_sends_the_callback_to_lm_studio(monkeypatch):
         captured["payload"] = json
         return Response()
 
-    monkeypatch.setattr("blue.llm.requests.post", fake_post)
+    monkeypatch.setattr("requests.post", fake_post)
 
-    result = client.chat([{"role": "user", "content": "reflect"}],
-                         should_cancel=lambda: bool(captured.get("talked")))
+    result = _abandonable_chat([{"role": "user", "content": "reflect"}],
+                               should_cancel=lambda: bool(captured.get("talked")))
 
     assert result == {"cancelled": True, "partial_chars": len("partial")}
     assert captured["closed"], "the connection is dropped so the model stops"
@@ -916,8 +926,6 @@ def test_abandonable_call_never_sends_the_callback_to_lm_studio(monkeypatch):
 
 
 def test_an_uninterrupted_abandonable_call_returns_a_normal_reply(monkeypatch):
-    from blue.llm import LMStudioClient
-
     class Response:
         def raise_for_status(self):
             return None
@@ -943,12 +951,10 @@ def test_an_uninterrupted_abandonable_call_returns_a_normal_reply(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr("blue.llm.requests.post",
-                        lambda *a, **k: Response())
+    monkeypatch.setattr("requests.post", lambda *a, **k: Response())
 
-    client = LMStudioClient()
-    result = client.chat([{"role": "user", "content": "reflect"}],
-                         should_cancel=lambda: False)
+    result = _abandonable_chat([{"role": "user", "content": "reflect"}],
+                               should_cancel=lambda: False)
 
     message = result["choices"][0]["message"]
     assert message["content"] == '{"changed":"nothing"}'
@@ -965,7 +971,6 @@ def test_a_reflection_mid_generation_hands_the_model_to_a_waiting_turn(
     someone else's thinking. The reflection must notice, drop the connection
     so the model actually stops, and release the gate.
     """
-    from blue.llm import LMStudioClient
     from blue.llm_coordinator import llm_slot
 
     route = continuity_module
@@ -991,11 +996,10 @@ def test_a_reflection_mid_generation_hands_the_model_to_a_waiting_turn(
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr("blue.llm.requests.post", lambda *a, **k: Response())
-    client = LMStudioClient()
+    monkeypatch.setattr("requests.post", lambda *a, **k: Response())
     monkeypatch.setattr(
         route.bt, "call_llm",
-        lambda messages, **kwargs: client.chat(
+        lambda messages, **kwargs: _abandonable_chat(
             messages,
             should_cancel=kwargs.get("should_cancel"),
             max_tokens=kwargs.get("max_tokens"),

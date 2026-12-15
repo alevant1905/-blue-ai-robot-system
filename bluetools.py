@@ -65,7 +65,6 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from functools import lru_cache
 import pickle
 import webbrowser
 import random
@@ -145,7 +144,7 @@ for _stream in (sys.stdout, sys.stderr):
 # Third-party
 import requests
 import threading
-from flask import Flask, Response, jsonify, redirect, render_template_string, request, send_from_directory, session, url_for
+from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, url_for
 from werkzeug.utils import secure_filename
 from googleapiclient.discovery import build
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -1015,9 +1014,6 @@ ALLOWED_EXTENSIONS = {'bmp', 'csv', 'doc', 'docx', 'gif', 'html', 'jpeg', 'jpg',
 # DB (conversations)
 CONVERSATION_DB = os.environ.get("CONVERSATION_DB", "data/conversations.db")
 
-# Address book
-ADDRESS_BOOK_PATH = Path(os.environ.get("BLUE_ADDRESS_BOOK", "/mnt/data/blue_address_book.json"))
-
 # Gmail scopes — unified so read/label/send/compose all work
 GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
@@ -1552,7 +1548,7 @@ Key improvements over original:
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple, Set
 import re
-from collections import defaultdict, Counter
+from collections import Counter
 import json
 
 
@@ -12353,7 +12349,7 @@ def _mentioned_date_intervals(text: str, today=None) -> List[str]:
     (live 2026-08-13). Same lesson as the syllabus grounding: resolve the
     date in Python and hand over the answer.
     """
-    from datetime import date, timedelta
+    from datetime import date
     if not text:
         return []
     if today is None:
@@ -15071,7 +15067,6 @@ def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str
 
 # ===== WEB INTERFACE FOR DOCUMENT MANAGEMENT =====
 
-from blue.server.pages.documents import DOCUMENT_MANAGER_HTML
 
 def _library_view_context(current_folder: str, message=None, message_type=None) -> dict:
     """Assemble everything the document-manager template needs for one folder
@@ -15605,7 +15600,6 @@ def casper_chat_page():
 # turn-by-turn: it asks /duet/turn for the next line, then speaks it in that
 # robot's voice while driving that robot's head lip-sync, then alternates.
 
-from blue.server.pages.duet import DUET_HTML
 
 
 def _duet_robots_js():

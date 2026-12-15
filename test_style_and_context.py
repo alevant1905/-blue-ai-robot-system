@@ -19,7 +19,6 @@ Run with: python -m pytest test_style_and_context.py
 """
 
 import re
-import sqlite3
 from datetime import datetime, timedelta
 
 import pytest

@@ -865,7 +865,8 @@ def test_photo_advice_and_a_stored_description_survive_end_to_end(chat, collecti
 # --------------------------------------------------------------------------
 
 def test_the_live_client_accepts_a_cancel_callback_without_sending_it(monkeypatch):
-    """There are two LMStudioClient classes; this is the one chat calls.
+    """There were two LMStudioClient classes; this is the one chat calls (the
+    other, in blue/llm.py, was removed 2026-12-15).
 
     Adding ``should_cancel`` to the copy in blue/llm.py alone was not enough:
     on the live path the callback fell through **kwargs into the request body

@@ -12,7 +12,6 @@ wrong camera description came back word for word ten turns later.
 
 import datetime
 
-import pytest
 
 from test_chat_pipeline import chat, reply_of  # noqa: F401  (fixture)
 

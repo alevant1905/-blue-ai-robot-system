@@ -4,11 +4,11 @@ Main tool selector orchestrator.
 Coordinates all detectors and manages tool selection logic.
 """
 
-from typing import List, Dict, Optional
+from typing import List, Dict
 from collections import Counter
 
 from .models import ToolIntent, ToolSelectionResult
-from .constants import ToolPriority, ConfidenceThreshold, MIN_CONFIDENCE_GAP
+from .constants import ConfidenceThreshold, MIN_CONFIDENCE_GAP
 from .context import extract_context, should_skip_tool_selection
 from .detectors import (
     DetectorRegistry,
@@ -22,15 +22,11 @@ from .detectors import (
     MemoryDetector,
     WeatherDetector,
     CalendarDetector,
-    AutomationDetector,
     ContactsDetector,
-    HabitsDetector,
     NotesDetector,
     TimersDetector,
     SystemDetector,
     UtilitiesDetector,
-    MediaLibraryDetector,
-    LocationsDetector,
 )
 
 

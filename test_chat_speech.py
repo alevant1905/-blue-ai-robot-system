@@ -8,7 +8,6 @@ Rendering the whole reply up front meant that entire wait was silence.
 The browser voice is unaffected: it renders locally and was already chunked.
 """
 
-import re
 
 import pytest
 from flask import Flask

@@ -18,7 +18,7 @@ from typing import Dict, List, Optional
 
 from ..constants import ToolPriority
 from ..models import ToolIntent
-from ..utils import has_any_word, is_recall_question, supplies_a_literal_value
+from ..utils import is_recall_question, supplies_a_literal_value
 from .base import BaseDetector
 
 

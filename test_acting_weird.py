@@ -243,7 +243,6 @@ def test_an_ambiguous_turn_is_never_the_zero_llm_shortcut(chat):
 # ---- evening: his own wrong answer had become a belief -------------------------------
 
 def _one_course_library(monkeypatch, tmp_path, day):
-    from datetime import date
     doc = tmp_path / "DH399_AL_2026F.docx"
     doc.write_text("x")
     label = f"{day.strftime('%B')} {day.day}"

@@ -174,7 +174,6 @@ def register(app):
 
     def health():
         """Enhanced health check with comprehensive system status."""
-        import time
     
         # Core services
         hue_status = "configured" if bt.BRIDGE_IP and bt.HUE_USERNAME else "not configured"

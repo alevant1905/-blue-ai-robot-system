@@ -5,7 +5,7 @@ Includes: Automation, Contacts, Habits, Notes, Timers, System, Utilities, MediaL
 """
 
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List
 from .base import BaseDetector
 from .calendar import (
     is_reminder_declined, is_reminder_recall_request, is_schedule_time_question,

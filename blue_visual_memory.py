@@ -9,7 +9,6 @@ import os
 import re
 from datetime import datetime
 from typing import Dict, List, Optional, Any
-from pathlib import Path
 
 # Visual memory database location
 try:

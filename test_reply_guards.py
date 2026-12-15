@@ -8,9 +8,7 @@ None — can be tested directly.
 """
 
 import re
-import types
 
-import pytest
 
 from blue.server import reply_guards
 

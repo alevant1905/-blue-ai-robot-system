@@ -14,7 +14,6 @@ import json
 import pytest
 
 import bluetools as bt
-from blue.server import tool_handlers
 from blue.tool_selector.detectors.memory import MemoryDetector
 
 

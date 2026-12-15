@@ -108,8 +108,7 @@ def test_run_server_reports_then_serves(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("name", [
-    "ImprovedToolSelector", "ToolIntent", "fuzzy_match", "LMStudioClient",
-    "tool_fuzzy_match",
+    "ImprovedToolSelector", "ToolIntent", "fuzzy_match", "tool_fuzzy_match",
 ])
 def test_the_blue_package_still_resolves_its_old_names(name):
     import blue

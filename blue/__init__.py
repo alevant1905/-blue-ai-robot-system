@@ -10,7 +10,11 @@ code that uses them.
 
 The names this package re-exported still resolve, on first use:
 
-    from blue import ImprovedToolSelector, fuzzy_match, LMStudioClient
+    from blue import ImprovedToolSelector, fuzzy_match
+
+LMStudioClient, call_llm and ConversationState are no longer among them:
+those were second copies nothing in Blue used (removed 2026-12-15). The live
+ones are in bluetools.py.
 """
 
 import importlib
@@ -30,13 +34,6 @@ for _module, _names in {
         "fuzzy_match", "normalize_artist_name", "safe_json_parse",
         "truncate_text", "extract_quoted_text", "get_time_ago",
         "clean_response_text",
-        "ConversationState", "get_conversation_state",
-        "validate_response_quality",
-    ),
-    "llm": (
-        "LMStudioClient", "get_lm_client", "call_llm",
-        "Settings", "settings",
-        "LM_STUDIO_URL", "LM_STUDIO_MODEL", "LM_STUDIO_RAG_URL",
     ),
     "tool_selector": (
         "ToolIntent", "ToolSelectionResult",

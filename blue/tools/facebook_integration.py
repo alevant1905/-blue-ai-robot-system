@@ -23,9 +23,8 @@ import json
 import os
 import requests
 import sqlite3
-import time
 import webbrowser
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
 # ================================================================================

@@ -11,7 +11,7 @@ import re
 from .base import BaseDetector
 from ..models import ToolIntent
 from ..constants import ToolPriority
-from ..utils import has_word, has_any_word
+from ..utils import has_any_word
 
 # A lighting request with no light noun in it ("set it to cozy") is a short
 # clause. Beyond this, a mood word, a set verb and a pronoun are just three

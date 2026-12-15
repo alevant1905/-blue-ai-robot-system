@@ -658,21 +658,6 @@ def test_the_fact_extractor_sends_none_and_survives_a_refusal(monkeypatch):
     assert "reasoning_effort" not in bodies[1]
 
 
-def test_the_other_client_sends_none_too(monkeypatch):
-    """blue/llm.py's LMStudioClient (the email helper's) — the second copy."""
-    from blue import llm as blue_llm
-    bodies = []
-
-    def post(url, json=None, timeout=None, **kwargs):
-        bodies.append(dict(json))
-        return _Reply({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
-
-    monkeypatch.setattr(blue_llm.requests, "post", post)
-    client = blue_llm.LMStudioClient(base_url="http://127.0.0.1:9/v1/chat/completions")
-    client.chat([{"role": "user", "content": "summarise"}], max_tokens=500)
-    client.chat([{"role": "user", "content": "why?"}], reasoning_effort="low")
-    assert [b["reasoning_effort"] for b in bodies] == ["none", "low"]
-
 
 def test_a_tool_answer_retry_sends_none(monkeypatch):
     """direct_execute's two guard retries go through call_lm_studio."""

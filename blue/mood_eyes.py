@@ -16,7 +16,7 @@ tested without importing the server.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 # Each mood: an eye colour on the 0-10 LED scale plus the cue words/emoji that
 # vote for it. Order matters only for tie-breaking (earlier = higher priority),

@@ -7,13 +7,11 @@ Storage: SQLite at data/enhanced.db. Created on first call.
 
 import os
 import re
-import json
 import math
 import sqlite3
 import threading
 import subprocess
 import platform
-import shutil
 import glob as _glob
 from datetime import datetime, date, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
