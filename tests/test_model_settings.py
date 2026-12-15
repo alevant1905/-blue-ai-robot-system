@@ -294,8 +294,13 @@ def test_the_panel_reads_the_settings_and_what_is_loaded(client, bionic):
     data = client.get("/model/settings", **_local()).get_json()
     assert data["thinking"] == "low" and data["context_length"] is None
     assert data["choices"]["thinking"] == ["off", "low", "medium", "high"]
-    assert data["server"] == {"reachable": True, "model": QWEN, "loaded": True,
-                              "context_length": 206336, "can_think": True}
+    server = data["server"]
+    assert {k: server[k] for k in ("reachable", "model", "loaded",
+                                   "context_length", "can_think")} == {
+        "reachable": True, "model": QWEN, "loaded": True,
+        "context_length": 206336, "can_think": True}
+    assert server["name"] == "lmstudio" and not server["sets_own_context"]
+    assert data["servers"]["choice"] == "lmstudio"
 
 
 def test_switching_thinking_off_from_the_panel(client, bionic, capsys):

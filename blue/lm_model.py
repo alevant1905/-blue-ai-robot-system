@@ -25,6 +25,11 @@ Speed panel), the model is loaded at that size through the server's load
 endpoint instead of by name: a model loaded that way has no idle timer, and
 loaded by name it would come back at Bionic's own size (206,336 tokens, which
 filled the GPU). apply_context reloads it at a new size when he changes it.
+
+Since 2026-12-15 post() sends each call to the server picked in
+blue/model_servers.py, which may be Basalt: there the model is named on every
+request, and none of the LM Studio loading above applies (Basalt sets its own
+context in basalt_config.json).
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from . import model_settings
+from . import model_servers, model_settings
 
 # Names that mean "whatever is loaded", not a model. blue/llm.py and the older
 # client in bluetools.py send "local-model" when LM_STUDIO_MODEL is unset.
@@ -89,6 +94,10 @@ def remember(model_id: Any, context_length: Any = None) -> None:
     context it was loaded with when known. Written only when it changes."""
     model = _usable_name(model_id)
     if not model:
+        return
+    if model_servers.active().kind == "basalt":
+        # Basalt's names ("Qwen4-35B-A3B NVFP4") mean nothing to LM Studio or
+        # Bionic, and this is the model named to them when none is loaded.
         return
     ctx = (context_length if isinstance(context_length, int)
            and not isinstance(context_length, bool) and context_length > 0
@@ -147,15 +156,44 @@ def is_no_model(response: Any) -> bool:
     return bool(_NO_MODEL_RE.search(text))
 
 
+def _send(srv: "model_servers.Server", url: str, payload: Any, kwargs: Dict[str, Any]):
+    """One POST to `srv`: its address, its key, and for Basalt the model it
+    has loaded named in the request (Basalt refuses a request that names
+    none, or one it doesn't have)."""
+    url = model_servers.route(url, srv)
+    auth = model_servers.auth_headers(srv)
+    if auth:
+        kwargs = {**kwargs, "headers": {**(kwargs.get("headers") or {}), **auth}}
+    if srv.kind == "basalt" and isinstance(payload, dict):
+        model = model_servers.basalt_model_cached(srv)
+        if model:
+            payload = {**payload, "model": model}
+    return url, payload, kwargs, requests.post(url, json=payload, **kwargs)
+
+
 def post(url: str, payload: Any, **kwargs: Any):
-    """requests.post(url, json=payload, **kwargs), asked once more naming a
-    model when the server refuses for want of a loaded one.
+    """requests.post(url, json=payload, **kwargs) to the model server Alex
+    picked (blue/model_servers.py), asked once more naming a model when an
+    LM Studio-style server refuses for want of a loaded one.
 
     Returns the response the caller would have had, or the retry's. Works for
     stream=True too: the refusal is read (it is small) and closed before the
     retry, whose response is returned unread.
+
+    On "whichever is running", a server that has stopped answering is looked
+    for again at once, and the request goes to the one running now.
     """
-    response = requests.post(url, json=payload, **kwargs)
+    srv = model_servers.active()
+    try:
+        url, payload, kwargs, response = _send(srv, url, payload, kwargs)
+    except requests.ConnectionError:
+        other = model_servers.unreachable()
+        if other is None:
+            raise
+        srv = other
+        url, payload, kwargs, response = _send(srv, url, payload, kwargs)
+    if srv.kind == "basalt":
+        return response   # Basalt loads the model it is asked for
     if not isinstance(payload, dict) or not is_no_model(response):
         return response
     if _usable_name(payload.get("model")):

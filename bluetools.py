@@ -1640,6 +1640,7 @@ from blue import head as blue_head
 from blue import llm as _blue_llm   # shared abandonable transport
 from blue import lm_model as _lm_model   # names a model when none is loaded (Bionic)
 from blue import model_settings as _model_settings   # thinking + context, set from the chat page
+from blue import model_servers as _model_servers     # LM Studio, Bionic or Basalt, picked on the chat page
 from blue.mood_eyes import mood_eye_color
 from blue.agreement import agreement_gesture
 # Every call to the single local model goes through this gate, so a background
@@ -2327,9 +2328,12 @@ class LMStudioClient:
             return self._healthy
         
         try:
-            # Try to hit the models endpoint as a health check
-            health_url = self.base_url.replace('/chat/completions', '/models')
-            resp = requests.get(health_url, timeout=5)
+            # The models endpoint of the server Alex picked (model_servers).
+            server = _model_servers.active()
+            health_url = _model_servers.route(
+                self.base_url.replace('/chat/completions', '/models'), server)
+            resp = requests.get(health_url, timeout=5,
+                                headers=_model_servers.auth_headers(server))
             self._healthy = resp.status_code == 200
         except Exception:
             self._healthy = False
@@ -8720,9 +8724,19 @@ def _detect_lm_context_size() -> Optional[int]:
     Returns None when the endpoint is missing, or nothing is loaded and no
     model is remembered — older LM Studio builds have no /api/v0, so this
     must never be required.
+
+    On Basalt (blue/model_servers.py) the loaded model and its context come
+    from Basalt's /health: Blue names that model on every request.
     """
+    server = _model_servers.active()
+    if server.kind == "basalt":
+        now = _model_servers.loaded(server)
+        if not now or not now.get("model"):
+            return None
+        _lm_loaded_model["id"] = now["model"]
+        return now.get("context_length")
     try:
-        base = LM_STUDIO_URL.split('/v1/')[0]
+        base = server.base
         r = requests.get(f"{base}/api/v0/models", timeout=3)
         r.raise_for_status()
         loaded = [m for m in r.json().get("data", [])
@@ -10600,17 +10614,18 @@ def model_unavailable_reply(robot: str = "blue", user_name: str = "Alex",
         text = (f"[System: {name}'s language model isn't loaded in LM Studio "
                 "or Bionic. Load it there (or set BLUE_LM_MODEL) and ask again.]")
     elif kind == "unreachable":
-        text = ("[System: can't reach LM Studio or Bionic at 127.0.0.1:1234. "
-                "Neither server is running.]")
+        text = f"[System: {_model_servers.unreachable_text()}]"
     elif kind == "dropped":
-        text = "[System: LM Studio stopped in the middle of the reply. Ask again.]"
+        text = (f"[System: {_model_servers.active().label} stopped in the "
+                "middle of the reply. Ask again.]")
     elif kind == "timeout":
         text = ("[System: the language model didn't answer within 2 minutes. "
                 "It may be busy; ask again shortly.]")
     else:
         where = f" See {dump}." if dump else ""
         reason = f" ({detail[:120]})" if detail else ""
-        text = f"[System: LM Studio rejected the request{reason}.{where}]"
+        text = (f"[System: {_model_servers.active().label} rejected the "
+                f"request{reason}.{where}]")
     if tool_ran and user_name not in _CHAT_ONLY_USERS:
         text = text[:-1] + f" The {tool_ran} step itself did run.]"
     return {

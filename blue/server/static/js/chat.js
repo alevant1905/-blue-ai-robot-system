@@ -1321,10 +1321,12 @@
         }
         refreshNeuralVoices();
 
-        // ---- Speed panel: whether the shared model thinks first, and the
-        // context it is loaded with (blue/model_settings.py, /model/settings).
+        // ---- Speed panel: which model server answers, whether the shared
+        // model thinks first, and the context it is loaded with
+        // (blue/model_settings.py, blue/model_servers.py, /model/settings).
         const speedBtn = document.getElementById('speedBtn');
         const speedPanel = document.getElementById('speedPanel');
+        const SPEED_SERVERS = [['auto', 'Whichever is running'], ['lmstudio', 'LM Studio'], ['bionic', 'Bionic'], ['basalt', 'Basalt']];
         const SPEED_THINKING = [['off', 'Off'], ['low', 'Light'], ['medium', 'Medium'], ['high', 'Deep']];
         const SPEED_THINKING_NOTES = {
             off: 'Fastest: no message thinks first.',
@@ -1350,8 +1352,35 @@
             b.addEventListener('click', function () { if (!selected) onPick(); });
             row.appendChild(b);
         }
+        function speedServerNote() {
+            const S = SPEED.servers || {};
+            const list = S.servers || [];
+            const byName = {};
+            list.forEach(function (s) { byName[s.name] = s; });
+            const using = byName[S.using];
+            let t;
+            if (!using) t = 'Nothing is running for Blue to use. ';
+            else if (!using.running) t = 'Blue uses ' + using.label + ', which isn\'t running. ';
+            else t = 'Blue uses ' + using.label + (S.choice === 'auto' ? ', the one running' : '') + '. ';
+            const up = list.filter(function (s) { return s.running; });
+            const down = list.filter(function (s) { return !s.running; });
+            if (up.length) t += 'Running: ' + up.map(function (s) {
+                return s.label + (s.loaded && s.model ? ' (' + s.model + ')' : '');
+            }).join(', ') + '. ';
+            if (down.length) t += 'Not running: ' + down.map(function (s) { return s.label; }).join(', ') + '.';
+            if (byName.basalt && byName.basalt.running && !byName.basalt.has_key) t += ' Basalt\'s API key wasn\'t found.';
+            return t;
+        }
         function renderSpeed() {
             if (!SPEED) return;
+            const sv = document.getElementById('speedServer');
+            if (sv && SPEED.servers) {
+                sv.innerHTML = '';
+                SPEED_SERVERS.forEach(function (o) {
+                    speedChip(sv, o[1], SPEED.servers.choice === o[0], function () { saveSpeed({ server: o[0] }); });
+                });
+                document.getElementById('speedServerNote').textContent = speedServerNote();
+            }
             const th = document.getElementById('speedThinking');
             th.innerHTML = '';
             SPEED_THINKING.forEach(function (t) {
@@ -1364,12 +1393,22 @@
 
             const cx = document.getElementById('speedContext');
             cx.innerHTML = '';
+            if (srv.sets_own_context) {
+                // Basalt's context is set in basalt_config.json, not from here.
+                cx.style.display = 'none';
+                document.getElementById('speedContextNote').textContent = srv.label + ' sets its own context' +
+                    (srv.context_length ? ': ' + srv.context_length.toLocaleString() + ' tokens' : '') +
+                    ', in its basalt_config.json (max-context).' +
+                    (srv.reachable ? (srv.loaded ? ' Loaded now: ' + srv.model + '.' : ' Nothing loaded now.') : " Can't reach it right now.");
+                return;
+            }
+            cx.style.display = '';
             speedChip(cx, 'Server default', SPEED.context_length === null, function () { saveSpeed({ context_length: null }); });
             (SPEED.choices.context_length || []).forEach(function (n) {
                 speedChip(cx, speedTokens(n), SPEED.context_length === n, function () { saveSpeed({ context_length: n }); });
             });
             let now;
-            if (!srv.reachable) now = "Can't reach LM Studio or Bionic right now.";
+            if (!srv.reachable) now = "Can't reach " + (srv.label || 'the model server') + ' right now.';
             else if (srv.loaded) now = 'Loaded now: ' + srv.model + (srv.context_length ? ' at ' + srv.context_length.toLocaleString() + ' tokens.' : '.');
             else if (srv.model) now = 'Nothing loaded now: ' + srv.model + ' loads on the next message' + (SPEED.context_length ? ' at ' + SPEED.context_length.toLocaleString() + ' tokens.' : '.');
             else now = 'Nothing loaded now.';
@@ -1386,8 +1425,10 @@
             if (speedBusy) return;
             speedBusy = true;
             renderSpeed();
-            speedSay(change.context_length !== undefined && change.context_length !== null
-                ? 'Reloading the model at the new size (10 to 30 seconds)...' : 'Saving...');
+            const sizing = change.context_length !== undefined && change.context_length !== null
+                && !(SPEED.server && SPEED.server.sets_own_context);
+            speedSay(sizing ? 'Reloading the model at the new size (10 to 30 seconds)...'
+                : change.server ? 'Switching and looking at what is running...' : 'Saving...');
             fetch('/model/settings', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(change)
@@ -1399,6 +1440,7 @@
                 const rl = res.d && res.d.reload;
                 if (!res.ok) speedSay((res.d && res.d.error) || (rl && rl.error) || "That didn't work.");
                 else if (rl && rl.changed) speedSay('Reloaded ' + rl.model + ' in ' + rl.seconds + ' s.');
+                else if (rl && rl.note) speedSay(rl.note);
                 else speedSay('Saved. It holds from the next message.');
                 renderSpeed();
             }).catch(function () {

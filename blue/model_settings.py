@@ -1,8 +1,12 @@
-"""Alex's speed settings for the language model, set from the chat page.
+"""Alex's settings for the language model, set from the chat page.
 
-Two settings, saved in data/model_settings.json (BLUE_MODEL_SETTINGS_FILE
+Three settings, saved in data/model_settings.json (BLUE_MODEL_SETTINGS_FILE
 moves it; the test suite does) and read on every request, so a change holds
 from the next message on, with no restart:
+
+server    "auto" | "lmstudio" | "bionic" | "basalt": which model server
+          answers (blue/model_servers.py). Unset: BLUE_MODEL_SERVER, else
+          "auto", whichever is running.
 
 thinking  "off" | "low" | "medium" | "high". "off": no turn reasons first.
           Otherwise each chat turn still decides for itself
@@ -32,6 +36,7 @@ from typing import Any, Dict, Optional
 
 THINKING_CHOICES = ("off", "low", "medium", "high")
 _EFFORTS = ("low", "medium", "high")
+SERVER_CHOICES = ("auto", "lmstudio", "bionic", "basalt")
 
 # What the chat page offers. Blue's system prompt and the tools he may call
 # take ~16k tokens on their own, so 16k leaves little room for the
@@ -73,6 +78,8 @@ def _read() -> Dict[str, Any]:
     clean: Dict[str, Any] = {}
     if data.get("thinking") in THINKING_CHOICES:
         clean["thinking"] = data["thinking"]
+    if data.get("server") in SERVER_CHOICES:
+        clean["server"] = data["server"]
     ctx = _valid_context(data.get("context_length"))
     if ctx:
         clean["context_length"] = ctx
@@ -106,17 +113,32 @@ def context_length() -> Optional[int]:
     return _read().get("context_length")
 
 
+def server() -> str:
+    """The model server picked: one of SERVER_CHOICES."""
+    saved = _read().get("server")
+    if saved:
+        return saved
+    env = (os.environ.get("BLUE_MODEL_SERVER") or "").strip().lower()
+    return env if env in SERVER_CHOICES else "auto"
+
+
 def snapshot() -> Dict[str, Any]:
+    """The speed settings (the server choice is read with server())."""
     return {"thinking": thinking(), "context_length": context_length()}
 
 
-def save(*, thinking: Any = _UNSET, context_length: Any = _UNSET) -> Dict[str, Any]:
-    """Change one or both settings; returns the new snapshot.
+def save(*, thinking: Any = _UNSET, context_length: Any = _UNSET,
+         server: Any = _UNSET) -> Dict[str, Any]:
+    """Change any of the settings; returns the new snapshot.
 
     Raises ValueError for a value outside the choices. ``context_length``
     None goes back to the server's own choice.
     """
     data = _read()
+    if server is not _UNSET:
+        if server not in SERVER_CHOICES:
+            raise ValueError(f"server must be one of {', '.join(SERVER_CHOICES)}")
+        data["server"] = server
     if thinking is not _UNSET:
         if thinking not in THINKING_CHOICES:
             raise ValueError(f"thinking must be one of {', '.join(THINKING_CHOICES)}")

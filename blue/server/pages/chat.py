@@ -498,7 +498,7 @@ CHAT_HTML = """
                 <button class="iconbtn" id="contextBtn" title="Focus {{ robot_name }} on specific library documents" aria-label="Focus &amp; place: library documents and location" aria-pressed="false">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span class="tl">Focus &amp; place</span>
                 </button>
-                <button class="iconbtn" id="speedBtn" type="button" title="Speed: whether the robots think first, and how much context the model holds" aria-label="Speed: thinking and context">
+                <button class="iconbtn" id="speedBtn" type="button" title="Speed: which model server answers, whether the robots think first, and how much context the model holds" aria-label="Speed: model server, thinking and context">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/></svg><span class="tl">Speed</span>
                 </button>
                 {% endif %}
@@ -554,8 +554,11 @@ CHAT_HTML = """
     {% if not kid %}
     <div class="voice-panel" id="speedPanel" style="display:none">
         <div class="voice-card">
-            <div class="voice-head"><span>Speed &mdash; thinking &amp; context</span><button id="speedClose" aria-label="Close">&times;</button></div>
+            <div class="voice-head"><span>Speed &mdash; model, thinking &amp; context</span><button id="speedClose" aria-label="Close">&times;</button></div>
             <div class="voice-sub">One model answers Blue, Hexia and Casper, so these are theirs together. They hold from the next message.</div>
+            <div class="speed-h">Model server</div>
+            <div class="lang-row" id="speedServer"></div>
+            <div class="voice-sub" id="speedServerNote"></div>
             <div class="speed-h">Thinking first</div>
             <div class="lang-row" id="speedThinking"></div>
             <div class="voice-sub" id="speedThinkingNote"></div>

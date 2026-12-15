@@ -287,9 +287,14 @@ def test_the_outage_line_names_both_apps(monkeypatch):
     monkeypatch.setattr(bt._LM_FAILURE, "dump", "", raising=False)
     text = bt.model_unavailable_reply("blue", "Alex")["choices"][0]["message"]["content"]
     assert "isn't loaded in LM Studio or Bionic" in text
+    # Unreachable: the server Alex picked, by name and address (2026-12-15:
+    # model_servers), or on "whichever is running" all three.
     monkeypatch.setattr(bt._LM_FAILURE, "kind", "unreachable")
     text = bt.model_unavailable_reply("blue", "Alex")["choices"][0]["message"]["content"]
-    assert "LM Studio or Bionic" in text
+    assert "can't reach LM Studio at 127.0.0.1:1234" in text
+    monkeypatch.setenv("BLUE_MODEL_SERVER", "auto")
+    text = bt.model_unavailable_reply("blue", "Alex")["choices"][0]["message"]["content"]
+    assert "LM Studio, Bionic or Basalt" in text
 
 
 # --- background calls ---------------------------------------------------

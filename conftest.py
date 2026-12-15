@@ -69,6 +69,14 @@ os.environ.pop("BLUE_LM_MODEL", None)
 # Alex's saved choice must not decide what the suite's turns send.
 _MODEL_SETTINGS_FILE = os.path.join(_JSPACE_TMP, "model_settings.json")
 os.environ["BLUE_MODEL_SETTINGS_FILE"] = _MODEL_SETTINGS_FILE
+# Which model server answers (blue/model_servers.py): LM Studio's address, as
+# the suite's fakes expect, and never a look at what is running on this PC.
+# test_model_servers.py sets its own. No Basalt key reaches a test.
+os.environ["BLUE_MODEL_SERVER"] = "lmstudio"
+for _var in ("BLUE_LMSTUDIO_URL", "BLUE_BIONIC_URL", "BLUE_BASALT_URL",
+             "BLUE_BASALT_API_KEY", "LM_STUDIO_URL"):
+    os.environ.pop(_var, None)
+os.environ["BLUE_BASALT_KEY_FILE"] = os.path.join(_JSPACE_TMP, "no-basalt-key.txt")
 
 # The household's addresses and devices come from data/household.json, which
 # is Alex's and untracked. The suite runs with a made-up household of its own,
