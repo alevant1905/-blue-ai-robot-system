@@ -3614,25 +3614,56 @@ _recent_image_paths = []
 _recent_image_at = 0.0
 _recent_image_window = ""
 
-_IMAGE_FOLLOWUP_CUES = (
-    "it", "this", "that", "the image", "the photo", "the picture", "the pic",
-    "color", "colour", "wearing", "background", "behind", "who is", "who's",
-    "what is", "what's", "how many", "describe", "zoom", "closer", "look again",
-    "the person", "the man", "the woman", "the kid", "the dog", "the cat",
-    "in the", "on the", "left", "right", "foreground", "the shirt", "the sign",
-    "again", "same image", "same photo", "same picture",
-)
+# Is a message still about the photo just shown? The old test matched cues as
+# substrings ("it" in "with", "right" in "alright") and took any message of
+# five words or fewer, so "thanks!" counted; it never mattered only because
+# the photo was never actually brought back (2026-12-15). Whole words now,
+# and a question or a look-request is needed unless the photo is named.
+_IMAGE_NAMED_RE = re.compile(
+    r"\b(image|images|photo|photos|photograph|picture|pictures|pic|pics|"
+    r"screenshot|snapshot|selfie)\b")
+_IMAGE_DETAIL_RE = re.compile(
+    r"\b(colou?rs?|colou?red|wearing|wears?|background|foreground|behind|"
+    r"holding|corner|shirt|hat|sign|writing|written|zoom|closer|describe|"
+    r"breed|standing|sitting|faces?|hair|eyes|expression|"
+    r"in front|on the (left|right)|to the (left|right)|look(s)? like|look again|"
+    r"what does (it|that|this) say|how many (people|persons|kids|children|cats|dogs)"
+    r")\b")
+_IMAGE_POINTING_RE = re.compile(
+    r"\b(it|its|it's|this|that|that's|these|those|he|she|he's|she's|they|"
+    r"them|him|her|there)\b")
+# "What time is it?", "is it raining?", "is that right?": the pronoun points
+# at the day or at what Blue just said, not at the photo.
+_IMAGE_NOT_ABOUT_RE = re.compile(
+    r"\b(time|weather|day|date|today|tonight|tomorrow|yesterday|week|weekend|"
+    r"morning|afternoon|evening|raining|rain|snowing|snow|going|late|early|"
+    r"outside|temperature|cold|hot|right|true|correct|ok|okay|fine|mean|"
+    r"means|work|works|worth|cost|costs|price)\b")
+_IMAGE_ASKING_RE = re.compile(
+    r"^(what|what's|whats|who|who's|whos|which|where|how|why|is|are|was|were|"
+    r"does|do|did|can|could|would|will|describe|tell|look|zoom|read|count|"
+    r"show)\b")
 
 
 def _refers_to_recent_image(text: str) -> bool:
-    """Heuristic: is the user still asking about the image they just shared?
-    Triggers on a referential/visual cue, or a very short follow-up."""
-    t = (text or "").lower().strip()
+    """Is the user still asking about the image they just shared?
+
+    True when the message names the photo ("the photo is blurry"), or asks
+    about a visible detail ("what's in the background?"), or asks a short
+    question that points at something ("what is it?", "who's that?") that
+    isn't the time, the weather or what Blue just said. Small talk
+    ("thanks!", "ok cool") and new subjects are not."""
+    t = re.sub(r"[‘’]", "'", (text or "").lower()).strip()
     if not t:
         return False
-    if any(c in t for c in _IMAGE_FOLLOWUP_CUES):
+    if _IMAGE_NAMED_RE.search(t):
         return True
-    return len(t.split()) <= 5
+    if not ("?" in t or _IMAGE_ASKING_RE.match(t)):
+        return False
+    if _IMAGE_DETAIL_RE.search(t):
+        return True
+    return (len(t.split()) <= 8 and bool(_IMAGE_POINTING_RE.search(t))
+            and not _IMAGE_NOT_ABOUT_RE.search(t))
 
 
 def _save_visual_observation(description: str, observer: str = None):
@@ -11113,6 +11144,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
     # like "what color is it?" work without re-uploading. Bounded window
     # (BLUE_IMAGE_MEMORY_MIN, default 5 minutes).
     global _recent_image_paths, _recent_image_at, _recent_image_window
+    _reattached = False
     if (not _vision_queue.has_images() and _recent_image_paths
             and globals().get("_recent_image_window", "") == _chat_window()):
         import time as _t
@@ -11135,10 +11167,16 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                 for _p in _recent_image_paths:
                     if os.path.exists(_p):
                         try:
-                            _vision_queue.add_image(_p, os.path.basename(_p), is_camera=False)
+                            # force: this window has just seen it, which is
+                            # the point. Without it add_image skipped the
+                            # photo as already viewed, every time, so the
+                            # follow-up never worked (2026-05 to 2026-12-15).
+                            _vision_queue.add_image(_p, os.path.basename(_p),
+                                                    is_camera=False, force=True)
                         except Exception:
                             pass
                 if _vision_queue.has_images():
+                    _reattached = True
                     print("   [VISION] re-attached recent image for a follow-up")
     if _vision_queue.has_images():
         print(f"   [VISION] Injecting {len(_vision_queue.pending_images)} image(s)")
@@ -11390,12 +11428,16 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
             messages.append({"role": "user", "content": image_parts})
 
         print(f"   [VISION] Images merged into user message")
-        # Save image paths before clearing so we can link the LLM's response to the image
+        # Save image paths before clearing so we can link the LLM's response to
+        # the image. Not for a photo brought back for a follow-up: it was
+        # logged as an observation when first seen, and "it's navy blue" is
+        # not a new one.
         global _last_vision_image_paths
-        _last_vision_image_paths = [img.filepath for img in _vision_queue.pending_images]
+        _shown_paths = [img.filepath for img in _vision_queue.pending_images]
+        _last_vision_image_paths = [] if _reattached else list(_shown_paths)
         # Remember this image for short-window chat follow-ups.
         import time as _t
-        _recent_image_paths = list(_last_vision_image_paths)
+        _recent_image_paths = _shown_paths
         _recent_image_at = _t.time()
         _recent_image_window = _chat_window()
         _vision_queue.mark_as_viewed()

@@ -12,7 +12,6 @@ Nothing here reaches the camera, the model or the real camera folder.
 """
 
 import base64
-import datetime
 import io
 import time
 
@@ -45,10 +44,10 @@ def queues(monkeypatch, tmp_path):
 
 
 def _stage(queues, window, path):
+    """As /chat/attach stages it: add_image fingerprints the file, and that
+    fingerprint is what "already viewed" checks."""
     path.write_bytes(PIXEL)
-    queues.for_window(window).pending_images.append(bt.ImageInfo(
-        filename=path.name, filepath=str(path), hash=path.name,
-        is_camera_capture=False, added_at=datetime.datetime.now().isoformat()))
+    queues.for_window(window).add_image(str(path), path.name, is_camera=False)
 
 
 def _in_window(window):
@@ -120,6 +119,78 @@ def test_a_follow_up_never_brings_back_another_windows_photo(queues, tmp_path):
         bt._chat_inject_vision(messages)
 
     assert _images_shown(messages) == 0
+
+
+# --- the follow-up, in the window the photo was shown in -----------------------
+# It never worked: the photo it brought back was skipped as already viewed,
+# every time (2026-05 to 2026-12-15). Its test of "still about the photo"
+# took any message of five words or fewer, so "thanks!" would have counted.
+
+def _show_then_ask(queues, tmp_path, question):
+    _stage(queues, "wDesk", tmp_path / "desk.png")
+    with _in_window("wDesk"):
+        first = [{"role": "user", "content": "what is in this picture?"}]
+        bt._chat_inject_vision(first)
+        assert _images_shown(first) == 1
+        follow_up = [{"role": "user", "content": question}]
+        bt._chat_inject_vision(follow_up)
+    return follow_up
+
+
+def test_a_question_about_the_photo_just_shown_brings_it_back(queues, tmp_path):
+    follow_up = _show_then_ask(queues, tmp_path, "what colour is it?")
+
+    assert _images_shown(follow_up) == 1
+
+
+def test_small_talk_after_a_photo_does_not_bring_it_back(queues, tmp_path):
+    follow_up = _show_then_ask(queues, tmp_path, "thanks!")
+
+    assert _images_shown(follow_up) == 0
+
+
+def test_an_answer_about_a_photo_brought_back_is_not_a_new_observation(queues, tmp_path):
+    """It was logged when first seen; "it's navy blue" is not another
+    sighting. A second follow-up still finds the photo."""
+    _show_then_ask(queues, tmp_path, "what colour is it?")
+
+    assert bt._last_vision_image_paths == []
+    assert bt._recent_image_paths, "a second follow-up can still bring it back"
+
+
+def test_the_follow_up_window_closes(queues, tmp_path, monkeypatch):
+    _stage(queues, "wDesk", tmp_path / "desk.png")
+    with _in_window("wDesk"):
+        bt._chat_inject_vision([{"role": "user", "content": "what is this?"}])
+        bt._recent_image_at -= 6 * 60          # five minutes by default
+        follow_up = [{"role": "user", "content": "what colour is it?"}]
+        bt._chat_inject_vision(follow_up)
+
+    assert _images_shown(follow_up) == 0
+
+
+@pytest.mark.parametrize("text", [
+    "what colour is it?", "What color is it", "who's that?", "What’s that?",
+    "what's in the background?", "how many people are there?",
+    "describe it again", "zoom in on the left", "what does the sign say?",
+    "can you look again?", "what is he wearing?", "is that a dog?",
+    "the photo is blurry", "what breed is it?", "what do you think of it?",
+])
+def test_still_about_the_photo(text):
+    assert bt._refers_to_recent_image(text)
+
+
+@pytest.mark.parametrize("text", [
+    "thanks!", "ok cool", "nice", "lol", "great, thanks", "yes", "good night",
+    "what time is it?", "is it raining?", "how's it going?", "is that right?",
+    "what does that mean?", "is she coming home tonight?",
+    "play some jazz", "remind me to call the dentist tomorrow", "tell me a joke",
+    "what's the weather like today?", "who is the president of france?",
+    "can you set a timer for ten minutes?", "what's on my calendar tomorrow?",
+    "", None,
+])
+def test_not_about_the_photo(text):
+    assert not bt._refers_to_recent_image(text)
 
 
 def test_whatever_names_no_window_shares_one_queue_as_before(queues, tmp_path):
