@@ -1814,9 +1814,78 @@ def _identify_user_from_request() -> str:
 
 
 # Endpoints that must stay reachable without a session even from remote, so a
-# logged-out phone can actually render the login form and submit it.
+# logged-out phone can actually render the login form and submit it. The
+# asset routes serve code and fonts only, never anything of the household's.
 _AUTH_EXEMPT_ENDPOINTS = {"blue_login", "blue_logout", "static",
-                          "asset_blue_css", "asset_blue_js"}
+                          "asset_blue_css", "asset_blue_js", "asset_page_js",
+                          "asset_font"}
+
+
+# ----------------------------------------------------------------------------
+# Which networks may reach Blue at all
+#
+# The server listens on every interface (run.py binds 0.0.0.0) so the phone
+# and the iPad can reach it. That also means whatever network the PC is on
+# can: at home the home Wi-Fi, but on a campus network the whole campus.
+#   local   - this machine. Includes Tailscale Serve, which proxies in here.
+#   tailnet - a Tailscale address. WireGuard encrypts it end to end.
+#   lan     - a private address on the network the PC is on. Plain http.
+#   outside - anything else, which only port-forwarding could produce.
+# "outside" is always refused. "lan" is allowed unless BLUE_LAN_ACCESS=0,
+# because Vilda's iPad left the tailnet (2026-12-15) and reaches Blue on home
+# Wi-Fi; turning it off makes Blue Tailscale-only.
+# ----------------------------------------------------------------------------
+import ipaddress as _ipaddress
+
+_TAILNET_NETWORKS = (_ipaddress.ip_network("100.64.0.0/10"),
+                     _ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+# The ranges a home router hands out. Not ipaddress's is_private, which also
+# counts documentation and benchmarking ranges that no LAN uses.
+_LAN_NETWORKS = tuple(_ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+    "fc00::/7", "fe80::/10"))
+
+
+def _network_kind(addr: str) -> str:
+    addr = (addr or "").strip()
+    if addr in ("127.0.0.1", "::1", "localhost"):
+        return "local"
+    try:
+        ip = _ipaddress.ip_address(addr.split("%")[0])
+    except ValueError:
+        return "outside"
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return "local"
+    if any(ip in net for net in _TAILNET_NETWORKS):
+        return "tailnet"
+    if any(ip.version == net.version and ip in net for net in _LAN_NETWORKS):
+        return "lan"
+    return "outside"
+
+
+def _lan_access_allowed() -> bool:
+    return (os.environ.get("BLUE_LAN_ACCESS", "1").strip().lower()
+            not in ("0", "false", "no", "off"))
+
+
+def _transport_is_encrypted() -> bool:
+    """True when nothing on the network between the device and Blue can read
+    the request: this machine itself (which covers Tailscale Serve's HTTPS),
+    or a tailnet address, which WireGuard encrypts."""
+    return _network_kind(request.remote_addr) in ("local", "tailnet")
+
+
+@app.before_request
+def _refuse_outside_networks():
+    kind = _network_kind(request.remote_addr)
+    if kind in ("local", "tailnet") or (kind == "lan" and _lan_access_allowed()):
+        return None
+    print(f"   [AUTH] refused a {kind} request from {request.remote_addr} "
+          f"to {request.path}")
+    return Response("Blue is only reachable from this house's devices "
+                    "(through Tailscale).", status=403, mimetype="text/plain")
 
 
 # Requests a browser makes because ANOTHER site told it to. Localhost is
@@ -1884,6 +1953,7 @@ _CHAT_ONLY_USERS = {"Vilda"}
 _CHAT_ONLY_ALLOWED = {
     "chat_page", "chat_attach", "chat_eyes", "chat_completions", "stt", "stt_warmup",
     "blue_login", "blue_logout", "static", "asset_blue_css", "asset_blue_js",
+    "asset_page_js", "asset_font",
 }
 # Tools chat-only users (the kids' iPad) may NOT trigger:
 #  - music plays through the PC's speakers, so driving it from the iPad is
@@ -2049,6 +2119,52 @@ def _login_wait_phrase(seconds: int) -> str:
     return "1 minute" if minutes == 1 else "%d minutes" % minutes
 
 
+# ----------------------------------------------------------------------------
+# One-time login challenges
+#
+# Over home Wi-Fi the login page is plain http, so a typed password used to
+# cross the network as readable text. The page now sends
+# HMAC-SHA256(password, nonce) instead (blue/server/static/js/login.js), with
+# a nonce this server issued and accepts once. A plain password is still
+# accepted where the connection itself is encrypted (this PC, Tailscale), so
+# an old page or a script on the tailnet keeps working.
+# ----------------------------------------------------------------------------
+_LOGIN_NONCE_TTL = 600          # seconds a login page stays usable
+_LOGIN_NONCE_MAX = 500          # oldest are dropped past this
+_LOGIN_NONCES: Dict[str, float] = {}
+
+
+def _issue_login_nonce() -> str:
+    now = _time.monotonic()
+    nonce = _secrets.token_hex(16)
+    with _LOGIN_FAIL_LOCK:
+        for key in [k for k, exp in _LOGIN_NONCES.items() if exp <= now]:
+            del _LOGIN_NONCES[key]
+        while len(_LOGIN_NONCES) >= _LOGIN_NONCE_MAX:
+            del _LOGIN_NONCES[next(iter(_LOGIN_NONCES))]
+        _LOGIN_NONCES[nonce] = now + _LOGIN_NONCE_TTL
+    return nonce
+
+
+def _take_login_nonce(nonce: str) -> bool:
+    """True once for a nonce this server issued and that has not expired."""
+    with _LOGIN_FAIL_LOCK:
+        expires = _LOGIN_NONCES.pop((nonce or "").strip(), None)
+    return expires is not None and expires > _time.monotonic()
+
+
+def _login_proof(password: str, nonce: str) -> str:
+    return _hmac.new(password.encode("utf-8"), nonce.encode("utf-8"),
+                     hashlib.sha256).hexdigest()
+
+
+def _render_login(error=None, nxt="/chat", status=200, headers=None):
+    page = render_template_string(_LOGIN_HTML, error=error, next=nxt,
+                                  nonce=_issue_login_nonce())
+    return Response(page, status=status, mimetype="text/html",
+                    headers=headers or {})
+
+
 @app.route("/login", methods=["GET", "POST"])
 def blue_login():
     error = None
@@ -2058,15 +2174,27 @@ def blue_login():
         if wait:
             print("   [AUTH] login throttled for %s (%ss)"
                   % (request.remote_addr, wait))
-            page = render_template_string(
-                _LOGIN_HTML, next=nxt,
-                error="Too many attempts. Try again in %s."
-                      % _login_wait_phrase(wait))
-            return Response(page, status=429, mimetype="text/html",
-                            headers={"Retry-After": str(wait)})
+            return _render_login(
+                "Too many attempts. Try again in %s." % _login_wait_phrase(wait),
+                nxt, status=429, headers={"Retry-After": str(wait)})
         pw = _access_password()
+        proof = (request.form.get("proof") or "").strip().lower()
         supplied = request.form.get("password", "")
-        if pw and _hmac.compare_digest(supplied, pw):
+        if proof:
+            nonce = request.form.get("nonce", "")
+            ok = bool(pw) and _take_login_nonce(nonce) and _hmac.compare_digest(
+                proof, _login_proof(pw, nonce.strip()))
+        elif supplied and not _transport_is_encrypted():
+            # Readable on the network it came over, so it is not taken even
+            # if it is right. Not a guess either, so it is not counted.
+            print("   [AUTH] refused a plain-text password from %s"
+                  % request.remote_addr)
+            return _render_login(
+                "This page needs to reload before you can sign in. "
+                "Reload it and try again.", nxt)
+        else:
+            ok = bool(pw) and _hmac.compare_digest(supplied, pw)
+        if ok:
             _clear_login_failures()
             session["blue_auth"] = True
             session.permanent = True
@@ -2076,7 +2204,7 @@ def blue_login():
             # counting it would throttle whoever is trying to fix it.
             _record_login_failure()
         error = "Incorrect password." if pw else "No password is configured on the host."
-    return render_template_string(_LOGIN_HTML, error=error, next=nxt)
+    return _render_login(error, nxt)
 
 
 @app.route("/logout")

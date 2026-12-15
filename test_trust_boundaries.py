@@ -30,6 +30,8 @@ import bluetools as bt
 IPAD_IP = sorted(bt._TAILSCALE_IP_OWNER)[0]        # Vilda's iPad, by tailnet address
 KID = bt._TAILSCALE_IP_OWNER[IPAD_IP]
 PASSWORD = "correct-horse-battery"
+HOME_WIFI = "192.168.1.50"       # plain http: the password must not cross it
+TAILNET_PHONE = "100.99.1.2"     # WireGuard-encrypted all the way
 
 
 @pytest.fixture
@@ -129,16 +131,128 @@ def test_the_password_is_compared_in_constant_time():
 
 def test_a_wrong_password_grants_no_session(client):
     r = client.post("/login", data={"password": "wrong", "next": "/chat"},
-                    environ_base={"REMOTE_ADDR": "192.168.1.50"})
+                    environ_base={"REMOTE_ADDR": TAILNET_PHONE})
     assert "blue_auth" not in (r.headers.get("Set-Cookie") or "")
+    r = _prove(client, "wrong")
+    assert r.status_code == 200 and "session=" not in (r.headers.get("Set-Cookie") or "")
 
 
 def test_the_right_password_does_grant_one(client):
     r = client.post("/login", data={"password": PASSWORD, "next": "/chat"},
-                    environ_base={"REMOTE_ADDR": "192.168.1.50"})
+                    environ_base={"REMOTE_ADDR": TAILNET_PHONE})
     assert r.status_code == 302
     assert "session=" in (r.headers.get("Set-Cookie") or "")
-    assert get(client, "/documents", ip="192.168.1.50").status_code == 200
+    assert get(client, "/documents", ip=TAILNET_PHONE).status_code == 200
+
+
+# --------------------------------------------------------------------------
+# Signing in over home Wi-Fi without the password crossing it
+# --------------------------------------------------------------------------
+
+def _nonce(client, ip=HOME_WIFI):
+    import re
+    page = client.get("/login", environ_base={"REMOTE_ADDR": ip}).get_data(as_text=True)
+    return re.search(r'name="nonce" value="([0-9a-f]+)"', page).group(1)
+
+
+def _prove(client, password, ip=HOME_WIFI, nonce=None):
+    nonce = nonce or _nonce(client, ip)
+    return client.post("/login", data={"nonce": nonce, "next": "/chat",
+                                       "proof": bt._login_proof(password, nonce)},
+                       environ_base={"REMOTE_ADDR": ip})
+
+
+def test_home_wifi_signs_in_with_a_proof_not_the_password(client):
+    """Over plain http on the home network the page sends
+    HMAC(password, nonce). Before 2026-12-15 it sent the password itself,
+    readable by anything else on the Wi-Fi."""
+    r = _prove(client, PASSWORD)
+    assert r.status_code == 302
+    assert get(client, "/documents", ip=HOME_WIFI).status_code == 200
+
+
+def test_a_plain_password_over_home_wifi_is_not_taken(client):
+    """Even the right one: it has already crossed the network readably, and
+    accepting it would keep an old page doing that."""
+    r = client.post("/login", data={"password": PASSWORD, "next": "/chat"},
+                    environ_base={"REMOTE_ADDR": HOME_WIFI})
+    assert r.status_code == 200
+    assert "session=" not in (r.headers.get("Set-Cookie") or "")
+    assert bt._LOGIN_FAILURES == {}, "a refused plain password is not a guess"
+
+
+def test_a_proof_works_once(client):
+    """A recorded proof replayed later is a different login: refused."""
+    nonce = _nonce(client)
+    assert _prove(client, PASSWORD, nonce=nonce).status_code == 302
+    fresh = bt.app.test_client()
+    r = _prove(fresh, PASSWORD, nonce=nonce)
+    assert r.status_code == 200 and "session=" not in (r.headers.get("Set-Cookie") or "")
+
+
+def test_a_nonce_the_server_never_issued_is_refused(client):
+    r = _prove(client, PASSWORD, nonce="0" * 32)
+    assert r.status_code == 200
+
+
+def test_the_login_page_never_names_the_password_field(client):
+    """A field without a name is never posted, so the typed password cannot
+    leave by the ordinary form submit even if the script fails to load."""
+    page = client.get("/login", environ_base={"REMOTE_ADDR": HOME_WIFI}).get_data(as_text=True)
+    assert 'name="password"' not in page
+    assert "/assets/js/login.js" in page
+
+
+def test_the_login_script_matches_the_server(client):
+    """The proof the page computes must equal the server's, byte for byte,
+    including for a password with accents in it."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    script = Path(bt.__file__).with_name("blue") / "server" / "static" / "js" / "login.js"
+    for password, nonce in (("correct-horse-battery", "abc123"),
+                            ("pässwörd " + "x" * 90, "f" * 32)):
+        out = subprocess.run(
+            [node, "-e", "const m=require(process.argv[1]);"
+                         "process.stdout.write(m.loginProof(process.argv[2],process.argv[3]))",
+             str(script), password, nonce],
+            capture_output=True, text=True, encoding="utf-8", timeout=30)
+        assert out.stdout == bt._login_proof(password, nonce)
+    assert client.get("/assets/js/login.js").status_code == 200
+
+
+# --------------------------------------------------------------------------
+# Which networks may reach Blue at all
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ip, kind", [
+    ("127.0.0.1", "local"), ("::1", "local"),
+    ("100.79.14.32", "tailnet"), ("100.127.255.254", "tailnet"),
+    ("fd7a:115c:a1e0::1", "tailnet"),
+    ("192.168.1.50", "lan"), ("10.0.0.199", "lan"), ("172.20.1.1", "lan"),
+    ("8.8.8.8", "outside"), ("100.128.0.1", "outside"), ("garbage", "outside"),
+])
+def test_network_kinds(ip, kind):
+    assert bt._network_kind(ip) == kind
+
+
+def test_the_internet_is_refused_before_the_login_page(client):
+    """Only port-forwarding could produce one, and then it must not even see
+    a form to guess at."""
+    assert get(client, "/login", ip="8.8.8.8").status_code == 403
+    assert get(client, "/chat", ip="203.0.113.9").status_code == 403
+
+
+def test_home_wifi_can_be_switched_off(client, monkeypatch):
+    """BLUE_LAN_ACCESS=0 makes Blue Tailscale-only; the tailnet and this PC
+    are untouched by it."""
+    monkeypatch.setenv("BLUE_LAN_ACCESS", "0")
+    assert get(client, "/login", ip=HOME_WIFI).status_code == 403
+    assert get(client, "/login", ip=TAILNET_PHONE).status_code == 200
+    assert get(client, "/documents").status_code == 200
 
 
 # --------------------------------------------------------------------------
@@ -321,7 +435,7 @@ def test_a_login_link_cannot_land_you_on_another_site(client, nxt):
     """
     assert bt._safe_next_path(nxt) == "/chat"
     r = client.post("/login", data={"password": PASSWORD, "next": nxt},
-                    environ_base={"REMOTE_ADDR": "192.168.1.50"})
+                    environ_base={"REMOTE_ADDR": TAILNET_PHONE})
     assert r.headers.get("Location") == "/chat"
 
 
@@ -393,7 +507,7 @@ def test_a_duet_email_can_never_call_a_tool():
 # Guessing the passphrase
 # --------------------------------------------------------------------------
 
-def _try(client, password, ip="192.168.1.50", fwd=None):
+def _try(client, password, ip=TAILNET_PHONE, fwd=None):
     headers = {"X-Forwarded-For": fwd} if fwd else {}
     return client.post("/login", data={"password": password, "next": "/chat"},
                        environ_base={"REMOTE_ADDR": ip}, headers=headers)

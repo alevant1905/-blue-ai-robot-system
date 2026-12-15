@@ -423,6 +423,26 @@ def test_no_family_privacy_redacts_private_case_without_erasing_ledger(duet_modu
     assert "Privacy is binding" in messages[0]["content"]
 
 
+def test_no_family_privacy_covers_every_daughter_but_not_the_goddess(duet_module):
+    """Emmy and Athena were missing from the filter until 2026-12-15, so a
+    privacy-mode turn could still name them. Athena is also the goddess, and
+    a duet about Greek myth has to be able to say so."""
+    for private in ("Emmy drew the diagram.", "Athena asked about it at dinner.",
+                    "Ask Athena what she thinks."):
+        assert duet_module._duet_family_ref(private), private
+        assert "Emmy" not in duet_module._duet_redact_private(private)
+        assert "Athena" not in duet_module._duet_redact_private(private)
+    for myth in ("Athena, goddess of wisdom, sprang from the head of Zeus.",
+                 "The Parthenon was Athena's temple.",
+                 "In the Odyssey Athena guides Telemachus."):
+        assert not duet_module._duet_family_ref(myth), myth
+        assert duet_module._duet_redact_private(myth) == myth
+    # Myth nearby lets the goddess through, never the other names.
+    assert duet_module._duet_family_ref("Emmy and the goddess Athena")
+    assert duet_module._duet_redact_private("Emmy and the goddess Athena") \
+        == "[private detail omitted] and the goddess Athena"
+
+
 def test_explicit_reported_case_evaluation_promotes_pending_result(duet_module):
     ledger = "\n".join([
         "QUESTION: Does selective attention require biological vitality?",

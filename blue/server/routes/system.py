@@ -9,6 +9,7 @@ from blue.server.pages.system import INDEX_HTML
 from flask import render_template_string, Response, jsonify, request
 
 from blue.server.pages.assets import BLUE_CSS, BLUE_JS
+from blue.server.static import read_static_asset
 
 
 def register(app):
@@ -19,6 +20,27 @@ def register(app):
     @app.route('/assets/blue.js')
     def asset_blue_js():
         return Response(BLUE_JS, mimetype="application/javascript")
+
+    @app.route('/assets/js/<name>')
+    def asset_page_js(name):
+        """A page's script, from blue/server/static/js.
+
+        Read from disk on every request and marked no-cache, so an edit to a
+        page's script shows up on the next reload without restarting Blue.
+        """
+        body = read_static_asset("js", name)
+        if body is None:
+            return Response("Not found", status=404, mimetype="text/plain")
+        return Response(body, mimetype="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.route('/assets/fonts/<name>')
+    def asset_font(name):
+        body = read_static_asset("fonts", name, binary=True)
+        if body is None:
+            return Response("Not found", status=404, mimetype="text/plain")
+        return Response(body, mimetype="font/woff2",
+                        headers={"Cache-Control": "max-age=604800"})
 
     # ===== Memory Management Endpoints =====
 

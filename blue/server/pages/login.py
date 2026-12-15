@@ -12,6 +12,7 @@ _LOGIN_HTML = """
     <title>Sign in to Blue</title>
     <link rel="stylesheet" href="/assets/blue.css">
     <script src="/assets/blue.js" defer></script>
+    <script src="/assets/js/login.js" defer></script>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -47,10 +48,12 @@ _LOGIN_HTML = """
     <div class="card">
         <h1>Sign in to Blue</h1>
         <p class="sub">Enter the access password to continue.</p>
-        <form method="POST" action="/login">
+        <form method="POST" action="/login" id="login-form">
             <input type="hidden" name="next" value="{{ next }}">
+            <input type="hidden" name="nonce" value="{{ nonce }}">
+            <input type="hidden" name="proof" value="">
             <label for="password">Password</label>
-            <input type="password" id="password" name="password" autofocus autocomplete="current-password">
+            <input type="password" id="password" autofocus autocomplete="current-password">
             <button type="submit">Sign in</button>
         </form>
         {% if error %}<div class="err">{{ error }}</div>{% endif %}

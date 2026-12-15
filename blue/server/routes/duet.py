@@ -39,8 +39,18 @@ _DUET_FAMILY_REF_RE = re.compile(
     r"daughters?|sons?|household|home|workspace|charger|routines?)"
     r"|(?:his|your|our)\s+(?:family|wife|husband|spouse|partner|kids?|children|daughters?|sons?)"
     r"|(?:the\s+household|the\s+kids?|the\s+children|the\s+daughters?|the\s+sons?)"
-    r"|Vilda|Stella|Felix|Svetlana|Nori"
+    r"|Vilda|Stella|Felix|Svetlana|Nori|Emmy|Athena"
     r")\b",
+    re.I,
+)
+
+# "Athena" is a daughter and also the goddess. A duet about Greek myth must
+# still be able to say her name, so a match with myth nearby is let through.
+_DUET_MYTH_NAMES = frozenset(("athena",))
+_DUET_MYTH_CONTEXT_RE = re.compile(
+    r"\b(?:goddess(?:es)?|gods?|pallas|parthenos|parthenon|olymp\w*|zeus|"
+    r"athens|athenian\w*|myth\w*|greek|greece|homer\w*|odyss\w*|iliad|"
+    r"temples?|minerva|aegis|medusa|poseidon|apollo|ares|hera)\b",
     re.I,
 )
 
@@ -52,7 +62,7 @@ _DUET_GENERIC_LINK_TOPIC_RE = re.compile(
 )
 
 _DUET_PERSONAL_NAME_RE = re.compile(
-    r"\b(?:Alex|Chris|Felix|Nori|Stella|Svetlana|Vilda)\b",
+    r"\b(?:Alex|Chris|Felix|Nori|Stella|Svetlana|Vilda|Emmy|Athena)\b",
     re.I,
 )
 
@@ -252,8 +262,19 @@ def _duet_assigned_subject(topic: str, url_info=None) -> str:
     return topic
 
 
+def _duet_is_private_match(text: str, match) -> bool:
+    """A filter match, unless it is the goddess rather than the daughter."""
+    if match.group(0).lower() not in _DUET_MYTH_NAMES:
+        return True
+    nearby = text[max(0, match.start() - 80):match.end() + 80]
+    return not _DUET_MYTH_CONTEXT_RE.search(nearby)
+
+
 def _duet_family_ref(text: str) -> bool:
-    return bool(text and _DUET_FAMILY_REF_RE.search(text))
+    if not text:
+        return False
+    return any(_duet_is_private_match(text, m)
+               for m in _DUET_FAMILY_REF_RE.finditer(text))
 
 
 # Ids of the duet emails /duet/mail/check found to be genuinely from Alex
@@ -283,7 +304,11 @@ def _duet_mail_is_private(mail, followup_id=None) -> bool:
 
 def _duet_redact_private(text: str) -> str:
     """Remove private spans without destroying the inquiry ledger around them."""
-    return _DUET_FAMILY_REF_RE.sub("[private detail omitted]", text or "")
+    text = text or ""
+    return _DUET_FAMILY_REF_RE.sub(
+        lambda m: ("[private detail omitted]"
+                   if _duet_is_private_match(text, m) else m.group(0)),
+        text)
 
 
 def _duet_persona_line(robot_id: str, no_family: bool) -> str:
