@@ -1,0 +1,2 @@
+# Shell hooks must keep Unix line endings, or sh reads "\r" as part of each command.
+scripts/git-hooks/* text eol=lf
