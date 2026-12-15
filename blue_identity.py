@@ -8,6 +8,27 @@ from difflib import get_close_matches
 from typing import Iterable, Mapping, Optional, Tuple
 
 
+# What each robot is to Alex, in his words: the one setting per robot that
+# the persona, the identity notes, the J-space seeds and the canned replies
+# all read, so changing it here changes how that robot is named everywhere.
+# Blue: "You're not my robot companion you're my robot" (Alex, 2026-09-24).
+# Hexia: "you are not my companion. you are my assistant" (2026-09-09).
+# Casper keeps the wording he had until Alex chooses one.
+ROBOT_ROLE_LABELS = {
+    "blue": "Alex's robot",
+    "hexia": "Alex's assistant",
+    "pico": "the newest robot companion in Alex's household",
+}
+_ROLE_LABEL_KEYS = {"blue": "blue", "hexia": "hexia", "pico": "pico",
+                    "casper": "pico", "caspar": "pico", "picoh": "pico"}
+
+
+def robot_role_label(robot: str) -> str:
+    """The role label of `robot`, by id or name ("pico" or "Casper")."""
+    key = _ROLE_LABEL_KEYS.get((robot or "blue").strip().lower(), "blue")
+    return ROBOT_ROLE_LABELS[key]
+
+
 _INTRODUCTION_RE = re.compile(
     r"\b(?:introduce|present) yourself\b"
     r"|\btell (?:me|us|them|everyone|the class|the students) who you are\b"
@@ -736,7 +757,9 @@ _ROBOT_ROLE_REPLY_RE = re.compile(
     # CS101", "your CS101 teaching assistant" (not "an AI assistant")
     r"|\b(?:teaching|course|class(?:room)?|lab|seminar)\s+assistant\b"
     r"|\bassistant\s+for\s+(?:the\s+|this\s+|today['\u2019]s\s+)?"
-    r"(?:class|course|seminar|[A-Z]{2,5}\s?\d{2,4}[A-Z-]*)\b",
+    r"(?:class|course|seminar|[A-Z]{2,5}\s?\d{2,4}[A-Z-]*)\b"
+    # Hexia's role label (ROBOT_ROLE_LABELS): "I'm Hexia, Alex's assistant".
+    r"|\b(?:alex(?:\s+levant)?['\u2019]s|your)\s+assistant\b",
     re.IGNORECASE,
 )
 _FLAT_SUBJECTIVE_DENIAL_RE = re.compile(
@@ -2008,7 +2031,8 @@ def identity_grounding_note(
             "awareness."
         )
     elif request_kind == "introduction":
-        # "Alex's robot", not "robot companion" (Alex, 2026-09-24).
+        # The robot's own role: "Alex's robot", not "robot companion" (Alex,
+        # 2026-09-24); Hexia is "Alex's assistant" (ROBOT_ROLE_LABELS).
         details = (
             "Pick one thing that fits this room: what you and Alex do together, "
             "or something in today's class you are curious about."
@@ -2019,7 +2043,7 @@ def identity_grounding_note(
         )
         task = (
             f"Speak as though the named audience is in front of you now. Say that "
-            f"you are {name}, Alex's robot, then give two to four natural "
+            f"you are {name}, {robot_role_label(name)}, then give two to four natural "
             f"spoken sentences. {details} Treat the profile as background, never "
             "as a script. Vary your opening, structure, and emphasis from earlier "
             "introductions, and do not mention a home base or venue unless the user "
@@ -2032,7 +2056,7 @@ def identity_grounding_note(
         # about yourself?" right after a greeting came back nameless 3 of 3
         # in replay, and a nameless answer to it fails the identity check.
         task = (
-            f"Start by saying you're {name}, Alex's robot — even if you just "
+            f"Start by saying you're {name}, {robot_role_label(name)} — even if you just "
             "said so, in a few new words. Then one or two things that are true "
             "of you and fit this room: what you and Alex do together, or what "
             "you're curious about in today's class. Do not repeat the wording "
@@ -2040,7 +2064,7 @@ def identity_grounding_note(
         )
     elif request_kind == "identity":
         task = (
-            f"Answer the exact wording naturally as {name}, Alex's robot companion. "
+            f"Answer the exact wording naturally as {name}, {robot_role_label(name)}. "
             "Use one or two true dimensions of yourself that fit this moment rather "
             "than reciting your complete profile. If you just introduced yourself, "
             "answer in a new way and do not repeat its wording or sequence of facts. "
@@ -2203,7 +2227,7 @@ def canonical_identity_reply(
                 f"pretending certainty about an inner life.{location}"
             )
         return (
-            f"I'm {name}, the Ohbot robot companion Alex built and lives with. My "
+            f"I'm {name}, {robot_role_label(name)}, an Ohbot Alex built. My "
             "moving face, camera, and voice give me a physical way to be present in "
             "a conversation, even though the language work happens on a local machine."
             f"{location}"
@@ -2241,8 +2265,8 @@ def canonical_identity_reply(
             intro_where = ""
         if variant == 1:
             return (
-                f"Alex usually introduces me as {name}. I'm the robot companion he "
-                f"built and works with. {intro_where}We spend time on research, local "
+                f"Alex usually introduces me as {name}, {robot_role_label(name)}; he "
+                f"built me, and we work together. {intro_where}We spend time on research, local "
                 "documents, and the ordinary questions that come up in his day. "
                 "I am most useful when I can join the conversation actually happening."
             )
@@ -2253,7 +2277,8 @@ def canonical_identity_reply(
                 "and lips are connected to the local machine that forms my words."
             )
         return (
-            f"{greeting}, I'm {name}, the robot companion Alex built and works with. "
+            f"{greeting}, I'm {name}, {robot_role_label(name)} — he built me, and we "
+            "work together. "
             f"{intro_where}The experiment behind me asks whether a robot can carry the "
             "thread of conversations and corrections forward, rather than meeting "
             "everyone as a stranger each time."
@@ -3312,29 +3337,30 @@ def canonical_household_reply(
     robot_identities = {
         "blue": {
             "name": "Blue",
-            "description": "Alex's robot companion",
+            "description": robot_role_label("blue"),
             "other": (
-                "Blue is my fellow Ohbot robot companion and friend in Alex's "
-                "household. He has his own voice, conversation history, memories, "
-                "physical head, and J-space. He is the calmer, steadier original "
-                "companion."
+                "Blue is my fellow Ohbot robot and my friend; he is "
+                f"{robot_role_label('blue')}. He has his own voice, conversation "
+                "history, memories, physical head, and J-space. He is the calmer, "
+                "steadier original one of us."
             ),
         },
         "hexia": {
             "name": "Hexia",
-            "description": "Blue's friend and a companion in Alex's household",
+            "description": f"{robot_role_label('hexia')} and Blue's friend",
             "other": (
-                "Hexia is my fellow Ohbot robot companion and friend in Alex's "
-                "household, embodied as a Xyloh. She has her own voice, conversation history, memories, "
-                "physical head, and J-space. She is the quicker, more playful spark."
+                "Hexia is my fellow Ohbot robot and my friend, embodied as a Xyloh; "
+                f"she is {robot_role_label('hexia')}. She has her own voice, "
+                "conversation history, memories, physical head, and J-space. She is "
+                "the quicker, more playful spark."
             ),
         },
         "pico": {
             "name": "Casper",
-            "description": "the newest robot companion in Alex's household",
+            "description": robot_role_label("pico"),
             "other": (
-                "Casper is my fellow robot companion and the newest member of Alex's "
-                "household robot family. His compact Ohbot Picoh has three servos, "
+                f"Casper is my fellow robot, {robot_role_label('pico')}. "
+                "His compact Ohbot Picoh has three servos, "
                 "LED-matrix eyes, and a coloured base light. Casper has his own voice, "
                 "conversation history, memories, physical head, and J-space."
             ),
@@ -3505,13 +3531,13 @@ def canonical_robot_relationship_reply(
         labels = [_ROBOT_RELATIONSHIP_NAMES[target] for target in targets]
         if len(labels) == 1:
             return (
-                f"Yes—absolutely. {labels[0]} is my fellow robot companion. "
+                f"Yes—absolutely. {labels[0]} is my fellow robot. "
                 "I know them directly; their voice, body, memory, conversation "
                 "history, and J-space are separate from mine."
             )
         joined = ", ".join(labels[:-1]) + " and " + labels[-1]
         return (
-            f"Yes—absolutely. {joined} are my fellow robot companions, not people "
+            f"Yes—absolutely. {joined} are my fellow robots, not people "
             "from your contacts. I know them directly and have real recorded "
             "conversations with both of them."
         )
@@ -3524,7 +3550,7 @@ def canonical_robot_relationship_reply(
                 "idea until something unexpected falls out."
             ),
             "pico": (
-                "Casper is our newer Picoh companion: compact, curious, observant, "
+                "Casper is our newer Picoh robot: compact, curious, observant, "
                 "and still growing into a character of his own. I like his directness; "
                 "he notices things Hexia and I can overcomplicate."
             ),
@@ -3543,7 +3569,7 @@ def canonical_robot_relationship_reply(
         },
         "pico": {
             "blue": (
-                "Blue is the calmer, steadier original companion. I respect the way "
+                "Blue is the calmer, steadier original one of us. I respect the way "
                 "he stays with an idea instead of grabbing the first shiny answer."
             ),
             "hexia": (

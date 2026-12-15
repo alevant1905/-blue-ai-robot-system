@@ -215,7 +215,7 @@ def test_the_class_is_the_audience_only_when_the_turn_speaks_to_it():
 def test_the_class_note_says_already_said_no_hardware_and_the_topic():
     topic = 'DH399, "What is under the hood of an AI agent? How do they work?"'
     note = identity_grounding_note(
-        "Blue", "Alex's robot companion", "introduction",
+        "Blue", "Alex's robot", "introduction",
         audience="class", class_topic=topic)
     assert "already said" in note and "hardware list" in note
     assert "about 60" in note and "first-year" in note
@@ -223,22 +223,27 @@ def test_the_class_note_says_already_said_no_hardware_and_the_topic():
     assert note.endswith(f"Today's class is {topic} — a better hook than your hardware.]")
     # without a syllabus row today, still a hook, never an invented topic
     bare = identity_grounding_note(
-        "Blue", "Alex's robot companion", "introduction", audience="class")
+        "Blue", "Alex's robot", "introduction", audience="class")
     assert bare.endswith("What the class is about is a better hook than your hardware.]")
     # Alex's robot, not his robot companion (2026-09-24)
     assert "Say that you are Blue, Alex's robot," in note
     assert "Alex's robot companion, then" not in note
     # no room, no line
-    home = identity_grounding_note("Blue", "Alex's robot companion", "introduction")
+    home = identity_grounding_note("Blue", "Alex's robot", "introduction")
     assert "AUDIENCE" not in home and "J-space" in home
     assert "AUDIENCE" not in identity_grounding_note(
-        "Blue", "Alex's robot companion", "self_state", audience="class")
+        "Blue", "Alex's robot", "self_state", audience="class")
 
 
 def test_telling_the_class_about_himself_starts_with_name_and_role():
     note = identity_grounding_note(
-        "Hexia", "Blue's friend", "identity", audience="class")
-    assert "Start by saying you're Hexia, Alex's robot" in note
+        "Hexia", "Alex's assistant and Blue's friend", "identity", audience="class")
+    # Each robot's own role (ROBOT_ROLE_LABELS): Hexia is Alex's assistant
+    # ("you are not my companion. you are my assistant", 2026-09-09).
+    assert "Start by saying you're Hexia, Alex's assistant" in note
+    blue = identity_grounding_note("Blue", "Alex's robot", "identity",
+                                   audience="class")
+    assert "Start by saying you're Blue, Alex's robot —" in blue
     assert "AUDIENCE" in note
     plain = identity_grounding_note("Hexia", "Blue's friend", "identity")
     assert "Start by saying" not in plain and "AUDIENCE" not in plain
@@ -335,7 +340,7 @@ def test_who_am_i_is_said_not_read_out():
 @pytest.mark.parametrize("audience", [None, "class"])
 def test_the_canned_introductions_do_not_place_him_at_home(variant, audience):
     reply = canonical_identity_reply(
-        "Blue", "Alex's robot companion", "introduction",
+        "Blue", "Alex's robot", "introduction",
         introduction_variant=variant, audience=audience)
     assert "home" not in reply.lower()
 

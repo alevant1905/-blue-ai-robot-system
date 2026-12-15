@@ -594,7 +594,9 @@ RAW_TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "location": {"type": "string", "description": "City name"}
+                    "location": {"type": "string", "description": (
+                        "City name: the one the user named, else 'here' "
+                        "for where you are now")}
                 },
                 "required": ["location"]
             }

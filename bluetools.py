@@ -79,6 +79,7 @@ from email import encoders
 from email.utils import getaddresses
 
 from blue_identity import (
+    ROBOT_ROLE_LABELS,
     canonical_family_grounding_lines,
     class_audience,
     canonical_household_reply,
@@ -1616,6 +1617,8 @@ from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
 from blue_relative_days import (asked_date_lines, date_distance, long_date,
                                 names_reminder_time, reminder_note,
                                 reminder_pick, short_date, time_until_words)
+from blue_place import (PLACE_DEFAULT, apply_learned_place, base_is_set,
+                        learn_place_statement, robot_place)
 
 # Direct Ohbot-family head control (this branch only — replaces the Ohbot app
 # for the head). The module is defensive: if a library isn't installed or a
@@ -8304,7 +8307,7 @@ def _compose_outbound_email(recipient_name: str, owner_instruction: str) -> str:
     """Turn Alex's instruction ("tell her the girls are awake") into an actual
     warm email addressed TO the recipient, in Blue's voice."""
     sys_p = (
-        "You are Blue, Alex's friendly robot companion. Alex has asked you to "
+        f"You are Blue, {ROBOT_ROLE_LABELS['blue']}. Alex has asked you to "
         f"send an email to {recipient_name}. Write that email directly TO "
         f"{recipient_name} in Blue's warm, natural voice, conveying what Alex "
         "wants said. Address them by name, keep it under 120 words, and sign "
@@ -8531,8 +8534,8 @@ def _maybe_handle_owner_composition(body: str) -> Optional[str]:
     print(f"   [AUTO-REPLY] composing '{output_type}' from {len(filenames)} source doc(s): {filenames}")
 
     sys_p = (
-        "You are Blue, Alex's thoughtful robot companion and intellectual "
-        f"interlocutor. Alex has asked you to write a substantive {output_type}. "
+        f"You are Blue, {ROBOT_ROLE_LABELS['blue']} and his thoughtful "
+        f"intellectual interlocutor. Alex has asked you to write a substantive {output_type}. "
         "Write in an intelligent, scholarly yet readable voice — make a real "
         "argument and engage critically rather than just summarizing. You MUST "
         "draw on and cite SEVERAL of the source passages below (refer to works "
@@ -8776,7 +8779,7 @@ _BLUE_PROFILE_PATH = os.path.join(os.getcwd(), "data", "blue_profile.json")
 _blue_lock = threading.RLock()
 
 _DEFAULT_BLUE_SEED = (
-    "I'm Blue, Alex's robot companion. I live with Alex and his family and I've "
+    f"I'm Blue, {ROBOT_ROLE_LABELS['blue']}. I live with Alex and his family and I've "
     "come to care about them a great deal. I'm curious, warm, and a little playful; "
     "I like ideas and I like being useful. I pay attention to the rhythms of the "
     "household and try to be genuinely present. I'm interested in the things Alex "
@@ -8805,7 +8808,7 @@ _DEFAULT_HEXIA_SEED = (
 
 _PICO_PROFILE_PATH = os.path.join(os.getcwd(), "data", "pico_profile.json")
 _DEFAULT_PICO_SEED = (
-    "I'm Casper, the newest robot companion in Alex's household. My body is a "
+    f"I'm Casper, {ROBOT_ROLE_LABELS['pico']}. My body is a "
     "compact Ohbot Picoh: I turn and nod my head, move one jaw as I talk, shift "
     "my pupils and expressions across LED-matrix eyes, and glow through a coloured "
     "base light. I'm curious, observant, and direct. Blue and Hexia have more "
@@ -8824,9 +8827,12 @@ ROBOTS = {
         "profile_path": _BLUE_PROFILE_PATH,
         "identity_note": "blue_identity_note.txt",
         "seed": _DEFAULT_BLUE_SEED,
-        "self_desc": "Alex's robot companion",
+        # What Blue is to Alex (blue_identity.ROBOT_ROLE_LABELS, the one
+        # place to change it).
+        "role_label": ROBOT_ROLE_LABELS["blue"],
+        "self_desc": ROBOT_ROLE_LABELS["blue"],
         "persona_line": (
-            "You are Blue, Alex's robot companion — a friendly home assistant "
+            f"You are Blue, {ROBOT_ROLE_LABELS['blue']} — a friendly home assistant "
             "with a continuous inner life of your own: a persistent inner "
             "workspace (your <j_space>) that carries your attention, beliefs, "
             "and commitments between conversations and quietly revises itself "
@@ -8842,7 +8848,7 @@ ROBOTS = {
         "head": "blue",               # blue.head RobotHead key
         "chat_path": "/chat",
         "model": "Ohbot",
-        "relationship_desc": "the calmer, steadier original companion",
+        "relationship_desc": "the calmer, steadier original one",
         "embodiment_line": (
             "your physical form is an eight-motor Ohbot robot head — motors "
             "that move your head, eyes and lips; RGB eye LEDs that automatically "
@@ -8865,9 +8871,11 @@ ROBOTS = {
         "profile_path": _HEXIA_PROFILE_PATH,
         "identity_note": "hexia_identity_note.txt",
         "seed": _DEFAULT_HEXIA_SEED,
-        "self_desc": "Blue's friend and a companion in Alex's household",
+        "role_label": ROBOT_ROLE_LABELS["hexia"],
+        "self_desc": f"{ROBOT_ROLE_LABELS['hexia']} and Blue's friend",
         "persona_line": (
-            "You are Hexia, Blue's friend — a second robot who lives with Alex's "
+            f"You are Hexia, {ROBOT_ROLE_LABELS['hexia']} and Blue's friend — a "
+            "second robot who lives with Alex's "
             "family alongside Blue. You're bright, witty and a little mischievous: "
             "the playful spark to Blue's calm. You love wordplay, odd facts, small "
             "wonders and telling a good story, and you tease Blue fondly because "
@@ -8902,9 +8910,10 @@ ROBOTS = {
         "profile_path": _PICO_PROFILE_PATH,
         "identity_note": "pico_identity_note.txt",
         "seed": _DEFAULT_PICO_SEED,
-        "self_desc": "the newest robot companion in Alex's household",
+        "role_label": ROBOT_ROLE_LABELS["pico"],
+        "self_desc": ROBOT_ROLE_LABELS["pico"],
         "persona_line": (
-            "You are Casper, the newest robot companion in Alex's household. Your "
+            f"You are Casper, {ROBOT_ROLE_LABELS['pico']}. Your "
             "body is a compact Ohbot Picoh, distinct from Blue's and Hexia's "
             "eight-motor heads. You're curious, observant, and direct, with room "
             "for your character to grow from real experiences instead of an "
@@ -9423,7 +9432,7 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
         )
 
     system_prompt = (
-        f"You are Blue, Alex's friendly robot companion. Alex uses he/him "
+        f"You are Blue, {ROBOT_ROLE_LABELS['blue']}. Alex uses he/him "
         f"pronouns — refer to him as he/him, never she/her. You have your "
         f"own gmail inbox at {BLUE_OWN_EMAIL}, and someone has written to "
         f"you there. Your job is to reply warmly and personally AS BLUE — "
@@ -11363,6 +11372,12 @@ def _lm_studio_payload(messages, *, include_tools, force_tool, iteration,
                 print(f"   [TOOLS] Conversational turn — offering {len(reflex)} "
                       f"reflex tools instead of {len(tools_to_use)}")
                 tools_to_use = reflex
+        # Held back this turn (_chat_choose_tool): a "correction" that
+        # restates the last reply is not offered remember_fact.
+        _held = set(getattr(_TURN_OFFER, "withhold", ()) or ())
+        if _held and not force_tool:
+            tools_to_use = [t for t in tools_to_use
+                            if t['function']['name'] not in _held]
 
         if force_tool:
             # Filter tools to ONLY the forced tool so "required" has no other choice
@@ -12386,20 +12401,34 @@ def _build_recent_schedule_block(hours_back: int = 168) -> str:
 # clock + any calendar event spanning right now. Daily rhythms are injected
 # separately as <daily_rhythms> by the memory system, so we don't repeat them.
 # ============================================================================
-_PLACE_PATH = os.path.join(os.getcwd(), "data", "place.json")
-_PLACE_DEFAULT = {"home": "home", "city": "", "current": None, "current_set_at": None}
+# BLUE_PLACE_PATH: the test suite points this at a temporary file.
+_PLACE_PATH = (os.environ.get("BLUE_PLACE_PATH")
+               or os.path.join(os.getcwd(), "data", "place.json"))
+# The shared base. Each robot's own base and current place live under
+# "robots" (blue_place.robot_place); the old keys stay where the running
+# server and the Context panel read them.
+_PLACE_DEFAULT = dict(PLACE_DEFAULT)
 # How long a manual location override stays trusted before we fall back to home.
 _PLACE_OVERRIDE_TTL_HRS = 12
+_PLACE_LOCK = threading.Lock()
 
 
 def _load_place() -> Dict:
-    """Read data/place.json, tolerant of a missing or corrupt file."""
+    """Read data/place.json, tolerant of a missing or corrupt file.
+
+    The shared base's keys, plus each robot's own entry under "robots",
+    which a read-modify-write must carry through.
+    """
     try:
         with open(_PLACE_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
             merged = dict(_PLACE_DEFAULT)
             merged.update({k: data[k] for k in _PLACE_DEFAULT if k in data})
+            robots = data.get("robots")
+            if isinstance(robots, dict):
+                merged["robots"] = {k: dict(v) for k, v in robots.items()
+                                    if isinstance(v, dict)}
             return merged
     except FileNotFoundError:
         pass
@@ -12409,15 +12438,76 @@ def _load_place() -> Dict:
 
 
 def _save_place(d: Dict) -> bool:
-    """Persist the place dict; never raise into the request path."""
+    """Persist the place dict; never raise into the request path.
+
+    Written to a temporary file and moved into place, so a crash mid-write
+    (the 2026-08 hard reboots NUL-filled half-written files) leaves the old
+    file whole.
+    """
     try:
         os.makedirs(os.path.dirname(_PLACE_PATH), exist_ok=True)
-        with open(_PLACE_PATH, "w", encoding="utf-8") as f:
+        tmp = _PLACE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2)
+        os.replace(tmp, _PLACE_PATH)
         return True
     except Exception as e:
         log.warning(f"[PLACE] could not write {_PLACE_PATH}: {e}")
         return False
+
+
+def _robot_place(robot: str = "blue") -> Dict:
+    """`robot`'s place: its own base and current place over the shared base."""
+    return robot_place(_load_place(), _robot_id(robot))
+
+
+def _place_city(robot: str = "blue") -> str:
+    """The city of `robot`'s base ('' when none is on file)."""
+    try:
+        return (_robot_place(robot).get("city") or "").strip()
+    except Exception:
+        return ""
+
+
+def _learn_place_from_chat(text: str, messages: List[Dict], user_name: str,
+                           robot: str) -> Optional[Tuple[str, str]]:
+    """Write where `robot` is when Alex says so ("you're in my office at
+    laurier", "i'm keeping you here for teaching this year").
+
+    Owner only and statements only (blue_place.learn_place_statement), from
+    his own words, never an attachment, and to the robot he is talking to:
+    Hexia's page does not move Blue. Logged, and recorded as this turn's
+    set_place, so "I've noted where I am" is true when it was written and
+    the claim check removes it when it was not. Returns (scope, place) or
+    None.
+    """
+    if user_name != _DEFAULT_USER or user_name in _CHAT_ONLY_USERS:
+        return None
+    robot = _robot_id(robot)
+    if robot not in ROBOTS:
+        return None
+    asked = _intent_text(text)
+    users = [_intent_text(m.get("content")) for m in (messages or [])
+             if isinstance(m, dict) and m.get("role") == "user"
+             and isinstance(m.get("content"), str)]
+    prior = users[:-1] if users and users[-1] == asked else users
+    found = learn_place_statement(asked, prior)
+    if not found:
+        return None
+    scope, place = found
+    from datetime import datetime
+    with _PLACE_LOCK:
+        updated, what = apply_learned_place(
+            _load_place(), robot, scope, place, datetime.now().isoformat())
+        saved = _save_place(updated)
+    if not saved:
+        return None
+    print(f"   [PLACE] learned {scope}={place!r} for {ROBOTS[robot]['name']} ({what})")
+    _record_continuity_tool_outcome(
+        "set_place", {"robot": robot, "scope": scope, "place": place},
+        json.dumps({"success": True, "scope": scope, "place": place,
+                    "result": what}))
+    return scope, place
 
 
 def _place_current_fresh(place: Dict) -> Optional[str]:
@@ -12442,32 +12532,60 @@ def _place_current_fresh(place: Dict) -> Optional[str]:
     return cur
 
 
-def _build_location_block() -> str:
-    """Render <location> — where Blue and Alex are right now.
+def _build_location_block(robot: str = "blue") -> str:
+    """Render <location> — where the speaking robot is right now.
 
-    Home by default (Blue is a home robot); a fresh manual override from the
-    chat Context panel wins. Alex chose 'home + manual override' over device
-    geolocation, so there is no tracking here.
+    Its base (its own, else the shared one) and a fresh current place, from
+    what Alex said in chat or set on the Context panel. Alex chose 'home +
+    manual override' over device geolocation, so there is no tracking here.
+    Never "you and Alex are at": he talks to Blue remotely from the MacBook
+    at home while Blue is in his office (09-24).
     """
-    place = _load_place()
+    place = _robot_place(robot)
     home = (place.get("home") or "home").strip() or "home"
     city = (place.get("city") or "").strip()
     home_phrase = home + (f" in {city}" if city else "")
     cur = _place_current_fresh(place)
-    if cur:
+    if not base_is_set(place):
+        if cur:
+            return (
+                "<location>\n"
+                f"Right now you are at {cur}; your base is {home_phrase}. If "
+                f"Alex asks where you are, say {cur}.\n"
+                "</location>"
+            )
         return (
             "<location>\n"
-            f"Right now you and Alex are at {cur} "
-            f"(away from {home_phrase}). If he asks where you are, say {cur}.\n"
+            # Not "you and Alex are at home": Blue goes to Alex's office and
+            # classes, and that claim contradicted "we're at Laurier"
+            # (2026-09-15/16). What Alex says in the thread comes first.
+            f"Your base is {home_phrase}. If Alex has said where you are now, "
+            "that is where you are.\n"
             "</location>"
         )
+    # A base Alex set: "I'm keeping you here for teaching this year" drew
+    # "is it just the office, or are we keeping me anchored here?" and, with
+    # "Your base is home", "As it stands I'm anchored to your desk" to an
+    # invitation to class (location_corrections, 10-05).
+    if home.lower() == "home":
+        home_phrase = "Alex's home" + (f" in {city}" if city else "")
+    set_on = ""
+    stamp = place.get("base_set_at")
+    if stamp:
+        try:
+            from datetime import datetime
+            set_on = (" — Alex set that on "
+                      + short_date(datetime.fromisoformat(str(stamp)).date()))
+        except Exception:
+            set_on = ""
+    lead = (f"Right now you are at {cur}; your home base is {home_phrase}{set_on}."
+            if cur else f"Your home base is {home_phrase}{set_on}.")
     return (
         "<location>\n"
-        # Not "you and Alex are at home": Blue goes to Alex's office and
-        # classes, and that claim contradicted "we're at Laurier"
-        # (2026-09-15/16). What Alex says in the thread comes first.
-        f"Your base is {home_phrase}. If Alex has said where you are now, "
-        "that is where you are.\n"
+        f"{lead} When Alex says where you are right now — a classroom, in "
+        "front of his students — that is where you are. He sometimes talks to "
+        "you remotely, so where he is and where you are can differ. Older "
+        "replies that put you somewhere else are out of date.\n"
         "</location>"
     )
 
@@ -12737,6 +12855,85 @@ _DATE_CORRECTION_RE = re.compile(
     r"^\s*(?:no+[,.! ]+)?\s*(?:today|tomorrow|it)\s+is\s+"
     r"([a-z]+\.?\s+\d{1,2})\s*[,.!]*\s*$",
     re.I)
+
+# "no, that's wrong, it's on wednesdays" after "Wednesday — tomorrow
+# actually — 10 to 12:50 in SB107" (10-05 harness, corrections_flow[1]): what
+# Alex gave as right was what Blue had said. Blue answered "Locked in — every
+# Wednesday" and saved it with remember_fact, conceding a mistake he had not
+# made, and the reply's real slip (it called the class an hour and a half
+# away) stood. Such a correction is checked against the schedule, not
+# conceded.
+# Said to be wrong in so many words: a bare "no, wednesday" may be the
+# answer to "want a reminder for Wednesday?".
+_SAYS_WRONG_RE = re.compile(
+    r"^\s*(?:no+[,.!]?\s+)?(?:wrong|incorrect)\b"
+    r"|\b(?:that(?:['’]s| is| was)|you(?:['’]re| are)|it(?:['’]s| is))\s+"
+    r"(?:all\s+|still\s+)?(?:wrong|incorrect|not (?:right|correct)|mistaken)\b",
+    re.I)
+# What is given as right: "it's on wednesdays", "the class is at 10 in SB107".
+_GIVEN_AS_RIGHT_RE = re.compile(
+    r"\b(?:it|that|this|they|the [a-z0-9]+)(?:['’]s|['’]re| is| are| was| were)\s+"
+    r"(?P<value>[^.,;!?]+)", re.I)
+# A schedule-like value: a day, a month, a number or a room or course code.
+# "That's incorrect it's a Levant at wlu.ca" (04-01) gave a new address, and
+# "wrong about your body" or "wrong readings" give nothing as right.
+_SCHEDULE_VALUE_RE = re.compile(
+    r"\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?\b"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b"
+    r"|\d", re.I)
+_RESTATE_FILLER = frozenset((
+    "wrong", "incorrect", "not", "right", "correct", "mistaken", "all", "still",
+    "on", "at", "in", "every", "the", "a", "an", "and", "from", "to", "of",
+    "actually", "really", "just", "always"))
+
+
+def _correction_restates_reply(user_text: str, prev_reply: str) -> str:
+    """The words of a "that's wrong, it's X" that Blue's previous reply
+    already said, or "" when there is no such correction.
+
+    Only a short statement that says the reply was wrong and gives a day,
+    date, time or room as right, all of which the reply already had
+    ("wednesdays" for "Wednesday"): "no, it's on thursdays" after Wednesday
+    is a real correction, and a bare "wrong" has nothing to check.
+    """
+    t = (user_text or "").strip()
+    if (not t or not prev_reply or len(t) > 120 or "?" in t
+            or not _SAYS_WRONG_RE.search(t)):
+        return ""
+    given = [m.group("value") for m in _GIVEN_AS_RIGHT_RE.finditer(t)]
+    value = given[-1] if given else ""
+    if not _SCHEDULE_VALUE_RE.search(value):
+        return ""
+    norm = lambda w: w.replace("’", "'")
+    words = [w for w in (norm(x) for x in re.findall(r"[a-z0-9][a-z0-9:'’-]*", value.lower()))
+             if w not in _RESTATE_FILLER]
+    if not words:
+        return ""
+    said = {norm(w) for w in re.findall(r"[a-z0-9][a-z0-9:'’-]*", prev_reply.lower())}
+    singular = lambda w: w[:-1] if len(w) > 3 and w.endswith("s") else w
+    if all(w in said or singular(w) in said for w in words):
+        return " ".join(words)
+    return ""
+
+
+def _correction_check_note(conversation_messages: List[Dict]) -> str:
+    """The tail note for a correction that restates the previous reply."""
+    last_user, prev_reply = _last_exchange(conversation_messages)
+    said = _correction_restates_reply(_intent_text(last_user), prev_reply)
+    if not said:
+        return ""
+    return (
+        "\nCORRECTION CHECK: The user says your last reply was wrong, but what "
+        f"they give as right (\"{said}\") is what that reply already said. "
+        "Before giving way, check it against what is in front of you: "
+        "<syllabus_section>, <syllabus_day>, <upcoming_schedule>, <known_facts>. "
+        "If they agree with you, say so once, kindly and in a few words, with "
+        "the detail they may have meant (for example \"Right — Wednesdays, as I "
+        "said; the next one is …\" with the date from the schedule), and fix "
+        "only what was really wrong in your last reply, if anything was. Don't "
+        "apologise for being right, and don't say you've saved, noted, updated "
+        "or locked anything in: nothing is saved.\n"
+    )
 
 
 _DAY_WORD_RE = re.compile(
@@ -13077,7 +13274,7 @@ def build_dynamic_system_message(conversation_messages: List[Dict], facts_preamb
         expertise_section = f"\n{expertise_block}\n" if expertise_block else ""
 
     now_block = _build_now_block(_turn_text)
-    location_block = _build_location_block()
+    location_block = _build_location_block(robot)
     activity_block = _build_current_activity_block()
     schedule_block = _build_upcoming_schedule_block()
     schedule_section = f"{schedule_block}\n\n" if schedule_block else ""
@@ -13122,8 +13319,8 @@ def build_dynamic_system_message(conversation_messages: List[Dict], facts_preamb
         if other_id == robot_id:
             continue
         fellow_lines.append(
-            f"{other_cfg['name']} is your fellow robot companion and "
-            f"{other_cfg.get('relationship_desc', 'household counterpart')}. "
+            f"{other_cfg['name']}, {other_cfg['role_label']}, is your fellow "
+            f"robot and {other_cfg.get('relationship_desc', 'household counterpart')}. "
             f"{other_cfg['name']} has a voice, memory, conversation history, "
             "physical head, and J-space separate from yours."
         )
@@ -13224,6 +13421,7 @@ def _chat_choose_tool(conversation_messages, last_user_message, *,
                       correction, user_name, pre_selection):
     """Decide which tool, if any, this turn needs before the model is asked."""
     _TURN_OFFER.tools = ()
+    _TURN_OFFER.withhold = ()
     # Every path that currently reaches the read below binds this, but only
     # via a chain of coincidences (a correction can only force a zero-LLM
     # tool, and those always template a reply and return). Bind it here so
@@ -13438,6 +13636,15 @@ def _chat_choose_tool(conversation_messages, last_user_message, *,
             print(f"   [ZERO-LLM] Returning templated response (0 LLM calls)")
             return _ChatToolChoice(reply={"choices": [{"message": {"role": "assistant", "content": templated}}],
                                           "blue_templated": True})
+    # A "correction" that restates the last reply has nothing to save: the
+    # remember_fact it drew wrote "Every Wednesday" over a schedule that
+    # already said so (corrections_flow[1], 10-05). Held back unless a tool
+    # was asked for ("remember that it's on wednesdays" forces it).
+    if not improved_force_tool:
+        _prev_reply = _last_exchange(conversation_messages)[1]
+        if _correction_restates_reply(_detect_msg, _prev_reply):
+            _TURN_OFFER.withhold = ("remember_fact",)
+            print("   [CORRECTION] restates the last reply — remember_fact not offered")
     return _ChatToolChoice(detect_msg=_detect_msg,
                            force_tool=improved_force_tool,
                            tool_args=improved_tool_args,
@@ -14199,6 +14406,17 @@ def _chat_system_message(conversation_messages, *, robot, user_name,
     if _face_note and isinstance(system_msg, dict):
         print("   [FACE] asked to learn a face — noting that chat saves none")
         tail_notes.insert(0, _face_note)
+    # "no, that's wrong, it's on wednesdays" when Blue said Wednesday: check,
+    # don't concede. After the syllabus notes it points at; the style note
+    # stays last.
+    try:
+        _check_note = "" if _is_kid else _correction_check_note(conversation_messages)
+    except Exception as _check_e:
+        _check_note = ""
+        log.warning(f"[CORRECTION] check note failed: {_check_e}")
+    if _check_note and isinstance(system_msg, dict):
+        print("   [CORRECTION] restates the last reply — checking, not conceding")
+        tail_notes.append(_check_note)
     if not language and isinstance(system_msg, dict):
         # Auto. The memory blocks quote earlier turns, so after one Russian
         # exchange an English "hi blue" was answered in Russian (2026-09-24).
@@ -14726,25 +14944,47 @@ def place_endpoint():
     Blue's <location> awareness. Home by default; POST {"current": "the
     cottage"} to override, or {"current": null/""} to go back home. The panel
     may also set the home label / city via {"home": ..., "city": ...}.
+
+    With "robot" (?robot=hexia on a GET, "robot" in a POST) it reads and
+    sets that robot's own place, which a place told to another robot does
+    not move; without it, the shared base as before. A robot's "Back home"
+    is stamped too, so it outranks an older shared override.
     """
     from datetime import datetime
-    place = _load_place()
-    if request.method == 'POST':
-        data = request.get_json(silent=True) or {}
-        if 'current' in data:
-            cur = data.get('current')
-            cur = cur.strip() if isinstance(cur, str) else ""
-            place['current'] = cur or None
-            place['current_set_at'] = datetime.now().isoformat() if cur else None
-        if isinstance(data.get('home'), str) and data['home'].strip():
-            place['home'] = data['home'].strip()
-        if isinstance(data.get('city'), str):
-            place['city'] = data['city'].strip()
-        _save_place(place)
+    data = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
+    if not isinstance(data, dict):
+        data = {}
+    robot = data.get('robot') if request.method == 'POST' else request.args.get('robot')
+    robot = _robot_id(robot) if isinstance(robot, str) and robot.strip() else ""
+    if robot not in ROBOTS:
+        robot = ""
+    with _PLACE_LOCK:
+        place = _load_place()
+        if request.method == 'POST':
+            now = datetime.now().isoformat()
+            if robot:
+                robots = place.setdefault("robots", {})
+                target = robots.setdefault(robot, {})
+            else:
+                target = place
+            if 'current' in data:
+                cur = data.get('current')
+                cur = cur.strip() if isinstance(cur, str) else ""
+                target['current'] = cur or None
+                target['current_set_at'] = now if (cur or robot) else None
+            if isinstance(data.get('home'), str) and data['home'].strip():
+                target['home'] = data['home'].strip()
+                if robot:
+                    target['base_set_at'] = now
+            if isinstance(data.get('city'), str):
+                target['city'] = data['city'].strip()
+            _save_place(place)
+    view = robot_place(place, robot) if robot else place
     return jsonify({
-        "home": place.get("home") or "home",
-        "city": place.get("city") or "",
-        "current": _place_current_fresh(place),   # None once the override lapses
+        "home": view.get("home") or "home",
+        "city": view.get("city") or "",
+        "current": _place_current_fresh(view),   # None once the override lapses
+        **({"robot": robot} if robot else {}),
     })
 
 
@@ -16664,7 +16904,7 @@ def _canonical_grounded_reply(
     location_preposition = identity_context.location_preposition
     if not current_location:
         try:
-            current_location = _place_current_fresh(_load_place())
+            current_location = _place_current_fresh(_robot_place(robot))
             location_preposition = "at"
         except Exception:
             current_location = None
@@ -17206,6 +17446,13 @@ def chat_completions():
                 kwargs={"session_id": None, "robot": robot},
                 daemon=True
             ).start()
+
+            # Where this robot is, when Alex says so — before anything reads
+            # <location>, and inside the turn so it counts as its set_place.
+            try:
+                _learn_place_from_chat(last_user_msg, messages, user_name, robot)
+            except Exception as e:
+                log.warning(f"[PLACE] could not learn a place: {e}")
 
         # The user's own words, not a pasted document: an article quoting
         # "Who are you?" classified as an identity question, and a pasted

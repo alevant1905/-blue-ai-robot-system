@@ -346,7 +346,7 @@ def test_identity_can_add_continuity_without_repeating_robot_role():
 
 def test_identity_grounding_note_separates_robot_from_runtime():
     note = identity_grounding_note(
-        "Blue", "Alex's robot companion", "identity"
+        "Blue", "Alex's robot", "identity"
     )
 
     assert "You are Blue" in note
@@ -356,7 +356,7 @@ def test_identity_grounding_note_separates_robot_from_runtime():
 
     introduction_note = identity_grounding_note(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "introduction",
         avoid_topics=("embodiment", "local operation"),
     )
@@ -366,7 +366,7 @@ def test_identity_grounding_note_separates_robot_from_runtime():
     assert "already centered on embodiment, local operation" in introduction_note
 
     more_note = identity_grounding_note(
-        "Blue", "Alex's robot companion", "identity_more"
+        "Blue", "Alex's robot", "identity_more"
     )
     assert "NEW depth" in more_note
     assert "without introducing yourself again" in more_note
@@ -544,10 +544,10 @@ def test_cautious_denial_of_total_sensory_recall_is_allowed():
 
 def test_canonical_fallback_is_grounded_and_epistemically_cautious():
     introduction = canonical_identity_reply(
-        "Blue", "Alex's robot companion", "introduction"
+        "Blue", "Alex's robot", "introduction"
     )
     selfhood = canonical_identity_reply(
-        "Blue", "Alex's robot companion", "selfhood"
+        "Blue", "Alex's robot", "selfhood"
     )
 
     assert introduction.startswith("Hi everyone, I'm Blue")
@@ -572,7 +572,7 @@ def test_class_fallback_sounds_present_without_relocating_to_home_base():
     )
     reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "introduction",
         current_location=context.current_location,
         presentation_location=context.presentation_location,
@@ -605,7 +605,7 @@ def test_imagined_classroom_venue_is_not_claimed_as_live_location():
     context = identity_conversation_context(messages, request)
     reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "introduction",
         current_location=context.current_location,
         location_preposition=context.location_preposition,
@@ -629,7 +629,7 @@ def test_imagined_classroom_venue_is_not_claimed_as_live_location():
     followup_context = identity_conversation_context(followup_messages, followup)
     identity_reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "identity",
         presentation_location=followup_context.presentation_location,
     )
@@ -748,7 +748,7 @@ def test_york_class_introduction_carries_context_and_changes_on_repeat():
     first_context = identity_conversation_context(first_messages, first_request)
     first_reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "introduction",
         current_location=first_context.current_location,
         location_preposition=first_context.location_preposition,
@@ -771,7 +771,7 @@ def test_york_class_introduction_carries_context_and_changes_on_repeat():
     second_context = identity_conversation_context(second_messages, second_request)
     second_reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "introduction",
         current_location=second_context.current_location,
         location_preposition=second_context.location_preposition,
@@ -794,7 +794,7 @@ def test_york_class_introduction_carries_context_and_changes_on_repeat():
     third_context = identity_conversation_context(third_messages, third_request)
     third_reply = canonical_identity_reply(
         "Blue",
-        "Alex's robot companion",
+        "Alex's robot",
         "identity",
         current_location=third_context.current_location,
         location_preposition=third_context.location_preposition,
@@ -842,7 +842,10 @@ def test_canonical_household_answers_do_not_consult_contacts_or_visual_memory():
         "What do you remember about our family?", "blue", facts, "Alex"
     )
 
-    assert "fellow Ohbot robot companion" in hexia
+    # Hexia is Alex's assistant (Alex, 2026-09-09), and no robot is called
+    # his companion (ROBOT_ROLE_LABELS).
+    assert "fellow Ohbot robot and my friend" in hexia
+    assert "Alex's assistant" in hexia and "companion" not in hexia
     assert "her own voice" in hexia
     assert stella == "Stella is your partner. She teaches visual arts at KCI."
     assert "Athena (10), Emmy (10), Vilda (8)" in family
@@ -1106,10 +1109,10 @@ def test_personal_experiences_denial_is_flagged():
 
 def test_self_memory_canonical_reply_interpolates_description():
     reply = canonical_identity_reply(
-        "Blue", "Alex's robot companion", "self_memory"
+        "Blue", "Alex's robot", "self_memory"
     )
     assert "{self_description}" not in reply
-    assert "Alex's robot companion" in reply
+    assert "identity as Alex's robot," in reply
 
 
 def test_embodied_reply_is_not_flagged_as_disembodiment():
@@ -1125,7 +1128,7 @@ def test_embodied_reply_is_not_flagged_as_disembodiment():
 
 def test_direct_jspace_question_has_a_canonical_architecture_answer():
     reply = canonical_identity_reply(
-        "Blue", "Alex's robot companion", "jspace"
+        "Blue", "Alex's robot", "jspace"
     )
 
     assert is_jspace_presence_request("do you have a j-space?")
@@ -1336,7 +1339,7 @@ def test_strip_drifted_sentences_keeps_the_on_topic_answer():
 
 def test_shared_recall_canonical_reply_answers_the_question():
     reply = canonical_identity_reply(
-        "Blue", "Alex's robot companion", request_kind="shared_recall"
+        "Blue", "Alex's robot", request_kind="shared_recall"
     )
     assert "recorded" in reply
     assert "portable" in reply
@@ -1400,7 +1403,7 @@ def test_grounding_note_allows_recorded_between_request_life():
     # the rule verbatim ("Since I don't navigate rooms or work silently
     # between requests..."). Duets and reflection passes are real recorded
     # between-request life, and the rules must stay off-stage.
-    note = identity_grounding_note("Blue", "Alex's robot companion", "identity")
+    note = identity_grounding_note("Blue", "Alex's robot", "identity")
     assert "act between requests" not in note
     assert "duet" in note
     assert "never deny them" in note
@@ -1409,7 +1412,7 @@ def test_grounding_note_allows_recorded_between_request_life():
 
 def test_shared_recall_grounding_note_points_at_recorded_memory():
     note = identity_grounding_note(
-        "Blue", "Alex's robot companion", "shared_recall"
+        "Blue", "Alex's robot", "shared_recall"
     )
     assert "recorded" in note
     assert "never claim you lack memory of past conversations" in note.lower()
@@ -1447,7 +1450,7 @@ def test_blue_knows_both_fellow_robots_in_one_natural_question():
         "what do you think about Hexia and Casper", robot="blue")
 
     assert "mischievous counterpart" in reply
-    assert "newer Picoh companion" in reply
+    assert "newer Picoh robot" in reply
     assert "three of us" in reply
     assert "contacts" not in reply.lower()
 
@@ -1602,7 +1605,7 @@ def test_an_unreadable_timestamp_counts_as_stale():
 
 def test_the_check_in_note_carries_the_hint_and_no_longer_demands_focus():
     note = identity_grounding_note(
-        "Blue", "Alex's robot companion", "self_state", state_hint="HINT-XYZ")
+        "Blue", "Alex's robot", "self_state", state_hint="HINT-XYZ")
     assert "HINT-XYZ" in note
     assert "J-space" in note, "still forbids naming it"
     assert "grounded in your current focus" not in note

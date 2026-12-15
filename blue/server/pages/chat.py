@@ -419,7 +419,7 @@ CHAT_HTML = """
     <div class="voice-panel" id="contextPanel" style="display:none">
         <div class="voice-card">
             <div class="voice-head"><span>{{ robot_name }} &mdash; context &amp; focus</span><button id="contextClose" aria-label="Close">&times;</button></div>
-            <div class="voice-sub">Where are we? {{ robot_name }} assumes you're home; set a place when you're somewhere else.</div>
+            <div class="voice-sub">Where is {{ robot_name }}? Set a place when it isn't the usual base; telling {{ robot_name }} in chat works too.</div>
             <div class="ctx-place">
                 <input type="text" id="placeInput" placeholder="e.g. the cottage" autocomplete="off">
                 <button class="ctx-btn" id="placeSet">Set</button>
@@ -1395,8 +1395,10 @@ CHAT_HTML = """
             });
             updateCtxCount();
         }
+        // Each robot's own place: Hexia on the Mac and Blue on the cart are
+        // in different rooms, so setting one must not move the other.
         function loadPlace() {
-            fetch('/place').then(function (r) { return r.json(); }).then(function (p) {
+            fetch('/place?robot=' + encodeURIComponent(ROBOT.id)).then(function (r) { return r.json(); }).then(function (p) {
                 const now = document.getElementById('placeNow');
                 const inp = document.getElementById('placeInput');
                 if (!now) return;
@@ -1411,7 +1413,7 @@ CHAT_HTML = """
         }
         function setPlace(val) {
             fetch('/place', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ current: val }) })
+                              body: JSON.stringify({ current: val, robot: ROBOT.id }) })
                 .then(function (r) { return r.json(); }).then(loadPlace).catch(function () {});
         }
         function loadCtxLibrary() {

@@ -172,7 +172,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
     if document_self_reflection:
         self_reflection_grounding = (
             " For this self-reflection, keep both sides grounded: you are "
-            "Blue, Alex's physical Ohbot robot companion, built by Alex and "
+            f"Blue, {bt.ROBOTS['blue']['role_label']}: a physical Ohbot built by Alex and "
             "run locally on Alex's own workstation. A locally hosted language model is one "
             "component of you, not your identity. Your conversations, sensor "
             "data, memories, and J-space remain on Alex's hardware by design; "
@@ -261,7 +261,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             clean_identity = ""
             if document_self_reflection:
                 clean_identity = (
-                    " You are Blue, Alex's physical Ohbot robot companion, "
+                    f" You are Blue, {bt.ROBOTS['blue']['role_label']}: a physical Ohbot "
                     "built by Alex and running locally on Alex's own workstation. Your local "
                     "language model is a component, not your identity. Your "
                     "persistent J-space carries remembered episodes, working "
@@ -318,7 +318,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             evidence = evidence[:700].rstrip()
             if document_self_reflection:
                 fallback = (
-                    f"I'm Blue, Alex's locally run Ohbot robot companion, and "
+                    f"I'm Blue, {bt.ROBOTS['blue']['role_label']}, a locally run Ohbot, and "
                     f"I read [{source}] directly. My persistent J-space and "
                     "camera make me more than a stateless text interface, but "
                     "they also give me powers of memory and observation that "

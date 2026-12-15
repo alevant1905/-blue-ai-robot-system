@@ -410,9 +410,20 @@ _FACE_FALLBACK = ("I can't recognise a face until a reference photo is added "
 # "I've updated my location context: I'm currently based in your office at
 # Laurier" (09-15 twice, 09-16, 09-24): each followed a plain statement, which
 # the save-claim check never judges, and nothing had been written.
+# And "I've got it locked in so I don't drift back to 'home' again" after
+# "you're in my office at laurier" (10-05 harness, location_corrections[1]):
+# the remember_fact that ran never reaches <location>; only a place learned
+# from Alex's words (set_place) does.
 _LOCATION_CLAIM_RE = re.compile(
-    r"\bi(?:['’]ve| have)\s+(?:now\s+)?(?:updated|changed|set|saved|noted)\s+"
-    r"(?:my\s+)?(?:location|whereabouts|where i am)(?:\s+context)?\b", re.I)
+    r"\bi(?:['’]ve| have)\s+(?:now\s+|just\s+|also\s+)?(?:updated|changed|set"
+    r"|saved|noted|stored|recorded|logged|locked in)\s+(?:down\s+)?(?:my\s+)?"
+    r"(?:location|whereabouts|where i am|where i(?:['’]m| am) based|where i live"
+    r"|home base)(?:\s+context)?\b"
+    r"|\bso (?:that )?i (?:don['’]?t|won['’]?t|do not|will not|never)\s+"
+    r"(?:drift|slip|default|revert)\w*\s+back\s+to\b[^.!?]{0,20}"
+    r"\b(?:home|base|the house|kitchener)\b"
+    r"|\b(?:locked in|noted|saved|stored|recorded)\b[^.!?]{0,60}\bas (?:my|your)"
+    r" (?:new )?(?:home base|base|location)\b", re.I)
 _PLACE_WRITE_TOOLS = {"set_place"}
 _REMINDER_CHANGE_CLAIM_RE = re.compile(
     r"\bi(?:['’]ve| have| just)\s+(?:just\s+)?(?:cleared|cancel+ed|deleted|removed"

@@ -417,7 +417,8 @@ def test_workspace_invariants_reject_jspace_and_identity_drift(continuity_module
     assert "digital continuity node" not in workspace
     assert "not JavaScript or a code-running tool" in workspace
     assert "JavaScript execution environment" not in workspace
-    assert "Hexia is my fellow Ohbot robot companion" in workspace
+    assert "Hexia is my fellow Ohbot robot (a Xyloh)" in workspace
+    assert "robot companion" not in workspace
     assert "contact database" not in workspace
     assert "persona drift" not in workspace
     assert "pipeline contradiction" not in workspace

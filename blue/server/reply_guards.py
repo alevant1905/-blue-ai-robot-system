@@ -674,7 +674,7 @@ def guard_robot_relationship_denial(ctx) -> Optional[str]:
     # companions. A model-generated "I don't know who Hexia
     # is" is identity drift, not an admissible uncertainty.
     relationship_facts = " ".join(
-        f"{cfg['name']} is your fellow robot companion with a "
+        f"{cfg['name']}, {cfg['role_label']}, is your fellow robot with a "
         "separate voice, body, memory, conversation history, and J-space."
         for key, cfg in bt.ROBOTS.items() if key != robot
     )

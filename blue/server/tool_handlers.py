@@ -236,8 +236,25 @@ def _tool_recall_visual_memory(tool_name, tool_args):
         return json.dumps({"error": str(e)})
 
 
+# No place named: the weather where the speaking robot is. The selector sends
+# "local" (which wttr.in reads as a town called Local), and with no city on
+# file the model filled in "Kitchener" (10-05 harness), the house, while Blue
+# was in Alex's office in Waterloo.
+_WEATHER_HERE = {"", "local", "here", "current", "current location",
+                 "my location", "your location", "where you are", "where i am"}
+
+
 def _tool_get_weather(tool_name, tool_args):
-    result = bt.get_weather_data(tool_args.get("location", ""))
+    location = str(tool_args.get("location") or "").strip()
+    if location.lower() in _WEATHER_HERE:
+        # No city on file: an empty location, which wttr.in places by the
+        # connection.
+        city = bt._place_city(bt._ACTIVE_CHAT_ROBOT)
+        if city:
+            print(f"   [WEATHER] no place named — using {city}, where "
+                  f"{bt._robot_cfg(bt._ACTIVE_CHAT_ROBOT)['name']} is")
+        location = city
+    result = bt.get_weather_data(location)
     print(f"   [OK] Weather retrieved")
     return result
 
