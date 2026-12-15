@@ -32,12 +32,21 @@ def turn(monkeypatch):
     monkeypatch.setattr(bt, "_ACTIVE_FOCUS_DOCS", [])
     monkeypatch.setattr(bt, "_ACTIVE_FOCUS_FOLDERS", [])
 
-    def run(robot, focus, on_setup=lambda: None):
-        def system_message(messages, **kwargs):
-            on_setup()
-            raise _Stop
+    # One stand-in for the whole test, calling the hook of whichever thread
+    # reached it. Each thread installing its own (as this did until
+    # 2026-12-15) let the second replace the first's, so under a slower run
+    # (coverage) both turns ran the same hook and one result overwrote the
+    # other: a failure of the test, not of the isolation it checks.
+    hooks = {}
 
-        monkeypatch.setattr(bt, "_chat_system_message", system_message)
+    def system_message(messages, **kwargs):
+        hooks.get(threading.get_ident(), lambda: None)()
+        raise _Stop
+
+    monkeypatch.setattr(bt, "_chat_system_message", system_message)
+
+    def run(robot, focus, on_setup=lambda: None):
+        hooks[threading.get_ident()] = on_setup
         with pytest.raises(_Stop):
             bt.process_with_tools([{"role": "user", "content": "hi"}],
                                   robot=robot, focus=focus)

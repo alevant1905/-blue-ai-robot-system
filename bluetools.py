@@ -4934,129 +4934,16 @@ def encode_image_to_base64(filepath: str) -> Optional[Dict[str, Any]]:
 
 
 def extract_text_from_file(filepath: str) -> str:
-    """Extract text from various file types. For images, returns metadata since vision model will view them directly."""
-    ext = filepath.rsplit('.', 1)[1].lower() if '.' in filepath else ''
+    """Extract text from a file (images: their metadata; the vision model
+    views them directly).
 
-    # Files NUL-filled by an unclean shutdown make pypdf die with a native
-    # access violation that no except clause can catch (it took the whole
-    # server down on 2026-07-04), so refuse them before any parser runs.
-    try:
-        with open(filepath, 'rb') as f:
-            head = f.read(4096)
-        if head and not head.strip(b'\x00'):
-            return "Error: file is NUL-corrupted (unclean shutdown?) and needs to be restored"
-    except OSError as e:
-        return f"Error reading file: {e}"
-
-    if ext in ('txt', 'md'):
-        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            return f.read()
-
-    elif ext == 'pdf':
-        # Prefer pypdf (the maintained successor); fall back to PyPDF2.
-        try:
-            try:
-                from pypdf import PdfReader
-            except ImportError:
-                from PyPDF2 import PdfReader
-            text = []
-            with open(filepath, 'rb') as f:
-                for page in PdfReader(f).pages:
-                    text.append(page.extract_text() or '')
-            return '\n'.join(text)
-        except ImportError:
-            return "Error: pypdf not installed. Install with: pip install pypdf"
-        except Exception as e:
-            return f"Error extracting PDF: {str(e)}"
-
-    elif ext in ('doc', 'docx'):
-        try:
-            import docx
-            doc = docx.Document(filepath)
-            return '\n'.join(paragraph.text for paragraph in doc.paragraphs)
-        except ImportError:
-            return "Error: python-docx not installed. Install with: pip install python-docx"
-        except Exception as e:
-            return f"Error extracting Word doc: {str(e)}"
-
-    elif ext in ('csv', 'tsv'):
-        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            return f.read()
-
-    elif ext in ('json', 'xml', 'html', 'htm'):
-        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            raw = f.read()
-        if ext in ('html', 'htm'):
-            try:
-                from bs4 import BeautifulSoup
-                return BeautifulSoup(raw, 'html.parser').get_text(separator='\n')
-            except ImportError:
-                return raw
-        return raw
-
-    elif ext == 'rtf':
-        try:
-            from striprtf.striprtf import rtf_to_text
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                return rtf_to_text(f.read())
-        except ImportError:
-            import re
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                raw = f.read()
-            return re.sub(r'\\[a-z]+\d* ?|[{}]', '', raw)
-
-    elif ext == 'xlsx':
-        try:
-            from openpyxl import load_workbook
-            wb = load_workbook(filepath, read_only=True, data_only=True)
-            lines = []
-            for ws in wb.worksheets:
-                lines.append(f"# Sheet: {ws.title}")
-                for row in ws.iter_rows(values_only=True):
-                    cells = ['' if v is None else str(v) for v in row]
-                    if any(cells):
-                        lines.append('\t'.join(cells))
-            return '\n'.join(lines)
-        except ImportError:
-            return "Error: openpyxl not installed. Install with: pip install openpyxl"
-        except Exception as e:
-            return f"Error extracting xlsx: {str(e)}"
-
-    elif ext == 'pptx':
-        try:
-            from pptx import Presentation
-            lines = []
-            for i, slide in enumerate(Presentation(filepath).slides, 1):
-                lines.append(f"# Slide {i}")
-                for shape in slide.shapes:
-                    if hasattr(shape, 'text') and shape.text:
-                        lines.append(shape.text)
-            return '\n'.join(lines)
-        except ImportError:
-            return "Error: python-pptx not installed. Install with: pip install python-pptx"
-        except Exception as e:
-            return f"Error extracting pptx: {str(e)}"
-
-    elif ext in ('png', 'jpg', 'jpeg', 'tiff', 'bmp', 'gif', 'webp'):
-        # Image file - store metadata for vision model to view directly
-        try:
-            from PIL import Image
-            image = Image.open(filepath)
-            width, height = image.size
-            mode = image.mode
-            file_size = os.path.getsize(filepath)
-
-            return (f"[IMAGE FILE - Vision model will view directly]\n"
-                    f"Dimensions: {width}x{height}\n"
-                    f"Color mode: {mode}\n"
-                    f"File size: {file_size} bytes\n"
-                    f"Format: {ext.upper()}")
-        except ImportError:
-            return f"[IMAGE FILE] {os.path.basename(filepath)} - PIL required to read metadata"
-        except Exception as e:
-            return f"[IMAGE FILE] {os.path.basename(filepath)} - Error reading: {str(e)}"
-
-    return f"Unsupported file type: .{ext}"
+    One copy, in blue/tools/documents.py. Until 2026-12-15 an identical
+    copy lived here too: chat attachments went through this one and library
+    indexing (the isolated worker) through that one, so a fix to either left
+    the other path as it was.
+    """
+    from blue.tools.documents import extract_text_from_file as _extract
+    return _extract(filepath)
 
 
 def _is_full_document_request(query: str) -> bool:

@@ -1107,9 +1107,18 @@ class RobotHead:
         return True
 
     def lip_stop(self) -> bool:
-        """Stop any lip motion and close the mouth."""
+        """Stop any lip motion and close the mouth.
+
+        Waits (briefly) for the flap thread to notice before closing: it checks
+        the token only between frames, so a frame already under way used to
+        land AFTER this close and leave the mouth open once the voice had
+        stopped (found by tests/test_head_driver.py, 2026-12-15)."""
         self._lip_active = False
         self._lip_token += 1            # invalidate any running loop
+        running = self._lip_thread
+        if (running is not None and running.is_alive()
+                and running is not threading.current_thread()):
+            running.join(timeout=0.5)
         self._set_mouth(0.0)
         self._busy_until = time.time() + 0.3
         return True
