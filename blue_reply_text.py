@@ -34,13 +34,6 @@ this module stays where its importers expect it.
 
 from __future__ import annotations
 
-def _swallowed(note=""):
-    """blue.logs.swallowed once the server has loaded it, else nothing.
-    This module stays stdlib-only and never imports the blue package
-    itself (see blue/logs.py)."""
-    logs = sys.modules.get("blue.logs")
-    if logs is not None:
-        logs.swallowed(note, _depth=2)
 import importlib.util
 import json
 import os
@@ -326,7 +319,7 @@ def _read_call(text, start, end_of_open):
         if not close:
             limit = end_of_open + used
     except ValueError:
-        _swallowed()
+        pass
     end = close.end() if close else limit
     if parsed:
         return WrittenCall(parsed[0], parsed[1], start, end, bool(close))

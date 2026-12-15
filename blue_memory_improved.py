@@ -2558,7 +2558,7 @@ class EnhancedMemorySystem:
                     if (r["last_updated"] or "") < stale_before:
                         continue
                 except (IndexError, KeyError):
-                    _swallowed()
+                    pass
             if self._is_junk_fact(key, val):
                 continue
             # Skip facts about Blue itself — the <known_facts> block is for
@@ -3479,7 +3479,7 @@ class EnhancedMemorySystem:
                         if summary:
                             return summary, topics_str
                     except (json.JSONDecodeError, TypeError, AttributeError):
-                        _swallowed()
+                        pass
         return self._fallback_summary(transcript)
 
     def _day_transcript(self, session_date: str) -> Tuple[str, int]:
@@ -4245,7 +4245,7 @@ class EnhancedMemorySystem:
                         if abs((row_time - anchor_time).total_seconds()) > 20 * 60:
                             break
                     except (TypeError, ValueError):
-                        _swallowed()
+                        pass
                 content = re.sub(r"\s+", " ", row["content"] or "").strip()
                 pasted = row["role"] == "user" and is_bulk_paste(row["content"])
                 if pasted:
@@ -5402,7 +5402,7 @@ class EnhancedMemorySystem:
                         "confirmed": row["times_confirmed"] or 1,
                     })
             except sqlite3.OperationalError:
-                _swallowed()
+                pass
 
             # Recent contradictions (if table exists)
             contradictions: List[Dict[str, Any]] = []
@@ -5419,7 +5419,7 @@ class EnhancedMemorySystem:
                         "when": row["detected_at"],
                     })
             except sqlite3.OperationalError:
-                _swallowed()
+                pass
 
             # Estimate junk count (matches what cleanup would remove)
             junk_facts = 0

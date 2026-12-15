@@ -13,7 +13,6 @@ friends) came with it — they are only used here.
 
 from __future__ import annotations
 
-from blue.logs import swallowed as _swallowed
 import re
 from datetime import date
 from typing import Any, Dict, List
@@ -1067,7 +1066,7 @@ def _run_reply_guards(final_content, response, *, messages, robot,
                 try:
                     bt._hold_to_reply_cap(_redo, _visible)
                 except (AttributeError, IndexError, KeyError, TypeError):
-                    _swallowed()
+                    pass
             # The turn's [LM] line is already out and never saw this call.
             try:
                 print(bt._lm_retry_line(

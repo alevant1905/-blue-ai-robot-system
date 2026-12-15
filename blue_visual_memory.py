@@ -3,7 +3,6 @@ Blue Robot Visual Memory System
 Allows Blue to recognize and remember people, places, and objects he sees.
 """
 
-from blue.logs import swallowed as _swallowed
 import sqlite3
 import json
 import os
@@ -250,7 +249,7 @@ class VisualMemory:
             try:
                 os.remove(row[0])
             except OSError:
-                _swallowed()
+                pass
         if not changed:
             return {"success": False, "message": "Not found."}
         return {"success": True}
@@ -357,7 +356,7 @@ class VisualMemory:
             try:
                 cursor.execute(f"ALTER TABLE observations ADD COLUMN {col} {col_type}")
             except sqlite3.OperationalError:
-                _swallowed()  # Column already exists
+                pass  # Column already exists
 
         # Migration: a reference photo per known person/place/object, used to
         # recognize them by visual comparison (not just text description).
@@ -365,7 +364,7 @@ class VisualMemory:
             try:
                 cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN image_path TEXT")
             except sqlite3.OperationalError:
-                _swallowed()
+                pass
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS person_aliases (
@@ -751,7 +750,7 @@ class VisualMemory:
                     if names:
                         people = f" People: {', '.join(names)}."
                 except (json.JSONDecodeError, TypeError):
-                    _swallowed()
+                    pass
 
             objects_str = ""
             if obs.get('notable_objects'):
@@ -760,7 +759,7 @@ class VisualMemory:
                     if objs:
                         objects_str = f" Objects: {', '.join(objs[:5])}."
                 except (json.JSONDecodeError, TypeError):
-                    _swallowed()
+                    pass
 
             lines.append(f"[{ago}] {location} - {desc}{people}{objects_str}")
 
@@ -792,7 +791,7 @@ class VisualMemory:
             try:
                 prev_people = set(json.loads(last_obs['people_present']))
             except (json.JSONDecodeError, TypeError):
-                _swallowed()
+                pass
 
         # Extract people mentioned in current description using known people names
         known_people = self.get_all_people()

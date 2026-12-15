@@ -1610,7 +1610,7 @@ class RobotContinuity:
                 if isinstance(people, list):
                     participants = [str(name) for name in people]
             except (TypeError, ValueError):
-                _swallowed()
+                pass
             episode = self.store.append_episode(
                 kind="perception",
                 source="visual_memory",

@@ -145,7 +145,7 @@ def _tool_search_documents(tool_name, tool_args):
             return "\n".join(response_parts) if response_parts else "Found documents."
     except (json.JSONDecodeError, TypeError):
         # Not JSON or not our special format - return as-is
-        _swallowed()
+        pass
 
     return result
 

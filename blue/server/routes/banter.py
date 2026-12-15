@@ -1156,7 +1156,7 @@ def _extract_uploaded_pdf(file_storage: Any) -> tuple[str, str]:
         try:
             os.remove(temp_path)
         except OSError:
-            _swallowed()
+            pass
 
 
 def register(app) -> None:

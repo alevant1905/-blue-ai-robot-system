@@ -160,7 +160,7 @@ def _migrate_reminders_columns() -> None:
             with _DB_LOCK, _conn() as c:
                 c.execute(stmt)
         except sqlite3.OperationalError:
-            _swallowed()
+            pass
 
     # Backfill: before `archived` existed, archive_past_oneoffs expressed
     # "past" by setting completed = 1. Reconstruct the flag for those rows so
@@ -178,7 +178,7 @@ def _migrate_reminders_columns() -> None:
             )
             c.commit()
     except sqlite3.OperationalError:
-        _swallowed()
+        pass
 
 
 _migrate_reminders_columns()

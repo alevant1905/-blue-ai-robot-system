@@ -670,7 +670,7 @@ def _duet_normalize_bearing(text: str) -> str:
                         for field in _DUET_NORMAL_BEARING_FIELDS if field in upper
                     )
         except (TypeError, ValueError):
-            _swallowed()
+            pass
     field_names = "|".join(_DUET_NORMAL_BEARING_FIELDS)
     field_re = re.compile(
         rf"(?:^|\s)(?:\d+[.)]\s*|[-*+]\s*)?\*{{0,2}}"

@@ -110,7 +110,7 @@ def remember(model_id: Any, context_length: Any = None) -> None:
         tmp.write_text(json.dumps(new, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
-        _swallowed()  # still remembered for this run
+        pass  # still remembered for this run
     with _lock:
         _cache.update(path=str(path), record=new)
 
@@ -211,7 +211,7 @@ def loaded_models(base: str, timeout: float = 5) -> Optional[List[Dict[str, Any]
                                 "context_length": ctx if isinstance(ctx, int) else None})
             return out
     except (requests.RequestException, ValueError, AttributeError):
-        _swallowed()
+        pass
     # Older LM Studio: the v0 list says which models are loaded, one each.
     try:
         r = requests.get(f"{base}/api/v0/models", timeout=timeout)

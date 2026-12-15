@@ -15,7 +15,6 @@ Features:
 
 from __future__ import annotations
 
-from blue.logs import swallowed as _swallowed
 import datetime
 import json
 import os
@@ -478,7 +477,7 @@ def list_events_cmd(
             try:
                 evt_filter = EventType(event_type.lower())
             except ValueError:
-                _swallowed()
+                pass
 
         # Get events
         events = manager.get_events_in_range(

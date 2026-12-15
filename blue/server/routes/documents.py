@@ -143,7 +143,7 @@ def register(app):
                         try:
                             os.remove(filepath)
                         except OSError:
-                            _swallowed()
+                            pass
                     try:
                         from blue.tools.rag import remove_document
                         remove_document(doc.get('hash', ''))
