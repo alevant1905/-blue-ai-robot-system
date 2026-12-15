@@ -438,6 +438,8 @@ def _call(messages: List[Dict[str, str]], temperature: float = 0.5,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 should_cancel=preemption_check(),
+                # JSON: no repetition penalties, no conversational polish.
+                structured=True,
             )
         if isinstance(result, dict) and result.get("cancelled"):
             raise ReflectionPreempted(

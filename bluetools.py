@@ -2260,6 +2260,25 @@ def blue_logout():
 LM_STUDIO_URL = "http://127.0.0.1:1234/v1/chat/completions"
 LM_STUDIO_RAG_URL = "http://127.0.0.1:1234/v1/rag"
 
+# Repetition penalties are for free prose. Until 2026-12-15 every call sent
+# them, so a J-space reflection's JSON, the duet's one-line-per-key verdicts
+# and a forced tool call's arguments were all taxed for repeating the same
+# keys, quotes and labels, which is exactly what a valid answer does.
+_PROSE_PENALTIES = {"frequency_penalty": 0.4, "presence_penalty": 0.3}
+
+
+def _penalties_for(payload: Dict[str, Any], structured: bool = False) -> Dict[str, float]:
+    """The penalties this request should carry: none for a fixed-shape answer
+    (asked for by the caller, or a response_format), none for a forced tool
+    call (its answer is the JSON arguments), the prose ones otherwise."""
+    if structured or payload.get("response_format"):
+        return {}
+    choice = payload.get("tool_choice")
+    if payload.get("tools") and (choice == "required" or isinstance(choice, dict)):
+        return {}
+    return dict(_PROSE_PENALTIES)
+
+
 # ============================
 # LM Studio — single provider
 # ============================
@@ -2319,9 +2338,14 @@ class LMStudioClient:
         extra: Optional[Dict[str, Any]] = None,
         should_cancel: Optional[Any] = None,
         reasoning_effort: Optional[str] = None,
+        structured: bool = False,
         **kwargs: Any
     ) -> Dict[str, Any]:
         """One chat completion against the local model.
+
+        ``structured``: the answer has a fixed shape (JSON, one line per key,
+        a ledger), so it gets no repetition penalties (_penalties_for).
+        Declared, like should_cancel, so it is not sent as a payload field.
 
         ``should_cancel`` makes the call abandonable: it is polled while the
         reply streams in and, when it goes true, the connection is dropped so
@@ -2345,8 +2369,6 @@ class LMStudioClient:
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "frequency_penalty": 0.4,  # Strong penalty to reduce repetition of tokens
-            "presence_penalty": 0.3    # Strong penalty to encourage topic diversity
         }
         if temperature is not None:
             payload["temperature"] = float(temperature)
@@ -2361,6 +2383,8 @@ class LMStudioClient:
             payload.update(extra)
         if kwargs:
             payload.update(kwargs)
+        for key, value in _penalties_for(payload, structured).items():
+            payload.setdefault(key, value)
         if not _reasoning_field_refused():
             payload["reasoning_effort"] = (reasoning_effort
                                            or payload.get("reasoning_effort")
@@ -2508,7 +2532,15 @@ def call_llm(
     Everything in the app calls this rather than `_raw_call_llm` directly, so
     replies come back cleaned and de-duplicated against the recent turn
     history. See `polish_response_for_conversation` for what that involves.
+
+    `structured=True` is for an answer with a fixed shape (JSON, one line
+    per key, a ledger): no repetition penalties, and no polishing, which
+    drops "repeated" sentences and can cut a reply that looks like an earlier
+    one to two sentences - fatal to JSON.
     """
+    structured = bool(kwargs.pop("structured", False))
+    if structured:
+        kwargs["structured"] = True
     result = _raw_call_llm(
         messages,
         include_tools=include_tools,
@@ -2523,7 +2555,8 @@ def call_llm(
     )
 
     try:
-        if isinstance(result, dict) and "choices" in result and messages:
+        if (not structured and isinstance(result, dict) and "choices" in result
+                and messages):
             choice = result["choices"][0]
             msg = choice.get("message") or choice.get("delta") or {}
             content = msg.get("content")
@@ -7460,7 +7493,7 @@ def _llm_search_query_rewrite(original: str) -> str:
               "no quotes, no punctuation, no commentary. Fix obvious typos."},
              {"role": "user", "content":
               "Turn this request into the best short web search query:\n" + (original or '')}],
-            include_tools=False, temperature=0.2, max_tokens=600)
+            include_tools=False, temperature=0.2, max_tokens=600, structured=True)
         ch = (res or {}).get('choices') or []
         cand = ((ch[0].get('message') or {}).get('content') or '') if ch else ''
         cand = strip_reasoning_tags(cand)
@@ -11861,8 +11894,6 @@ def _lm_studio_payload(messages, *, include_tools, force_tool, iteration,
                                                          and force_choice == "required")
                        else _chat_max_tokens()),
         "stream": False,
-        "frequency_penalty": 0.4,  # Strong penalty to reduce repetition of tokens
-        "presence_penalty": 0.3    # Strong penalty to encourage topic diversity
     }
     _effort = _reasoning_effort_for(thinking)
     # A forced call's answer is the call. With "medium" a forced send_gmail
@@ -11927,6 +11958,10 @@ def _lm_studio_payload(messages, *, include_tools, force_tool, iteration,
         else:
             payload["tools"] = tools_to_use
             payload["tool_choice"] = "auto"
+
+    # Prose penalties, unless this is a forced call whose answer is the JSON
+    # arguments (_penalties_for).
+    payload.update(_penalties_for(payload))
 
     # A short message's reply: the cap is on what he says, and the reasoning
     # allowance stays on top of it. Only where the reasoning is ours to size:
@@ -16322,7 +16357,7 @@ def _duet_research_plan(query: str):
               "Line 1: a query for the latest developments / current news on it.\n"
               "Line 2: a query for the essential background needed to understand it.\n"
               "Line 3: a query for the main debate, criticism, or controversy around it."}],
-            include_tools=False, temperature=0.3, max_tokens=900)
+            include_tools=False, temperature=0.3, max_tokens=900, structured=True)
         ch = (res or {}).get('choices') or []
         cand = ((ch[0].get('message') or {}).get('content') or "") if ch else ""
         for ln in strip_reasoning_tags(cand).strip().splitlines():
@@ -16499,7 +16534,7 @@ def _wiki_subjects_for(topic: str):
               f"A discussion is about to start on: {t}\n"
               "Which encyclopedia article subjects best cover the ISSUE at the heart of it? "
               "Give the most central subject first."}],
-            include_tools=False, temperature=0.2, max_tokens=700)
+            include_tools=False, temperature=0.2, max_tokens=700, structured=True)
         ch = (res or {}).get('choices') or []
         cand = ((ch[0].get('message') or {}).get('content') or "") if ch else ""
         for ln in strip_reasoning_tags(cand).strip().splitlines():

@@ -1078,6 +1078,7 @@ def _source_brief(kind: str, label: str, text: str) -> str:
                 include_tools=False,
                 temperature=0.2,
                 max_tokens=2200,
+                structured=True,   # a labelled brief, not a line of banter
             )
         brief = _result_text(result)
         if "</think>" in brief:

@@ -1002,6 +1002,7 @@ def _duet_audit_source_claims(previous: str, current: str,
                 result = bt.call_llm(
                     messages, include_tools=False,
                     temperature=0.1, max_tokens=1000,
+                    structured=True,   # one line per key
                 )
             candidate = _duet_result_text(
                 result, "source audit", attempt,
@@ -2806,7 +2807,8 @@ def duet_reflect():
             with llm_slot(foreground=False):
                 res = bt.call_llm(msgs, include_tools=False,
                                temperature=(0.4 if attempt == 0 else 0.35),
-                               max_tokens=(4400 if protocol else 3800))
+                               max_tokens=(4400 if protocol else 3800),
+                               structured=True)   # the labelled ledger
             cand = _duet_result_text(
                 res, "bearing", attempt,
                 sum(len(str(m.get("content") or "")) for m in msgs),

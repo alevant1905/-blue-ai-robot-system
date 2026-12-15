@@ -857,3 +857,66 @@ def test_a_request_for_work_is_work(text):
 def test_a_remark_or_a_question_is_not_work(text):
     from blue.server.thinking import asks_for_work
     assert not asks_for_work(text)
+
+
+# --------------------------------------------------------------------------
+# Repetition penalties are for prose (2026-12-15)
+# --------------------------------------------------------------------------
+
+def test_prose_gets_the_penalties(fresh, monkeypatch):
+    bodies = _capture_client_bodies(monkeypatch)
+    bt.call_llm([{"role": "user", "content": "tell me about your day"}],
+                include_tools=False)
+    assert bodies[-1]["frequency_penalty"] == 0.4
+    assert bodies[-1]["presence_penalty"] == 0.3
+
+
+def test_a_structured_call_gets_none_and_the_flag_is_not_sent(fresh, monkeypatch):
+    """A J-space reflection's JSON repeats its keys and quotes by design; a
+    frequency penalty taxes exactly that."""
+    bodies = _capture_client_bodies(monkeypatch)
+    bt.call_llm([{"role": "user", "content": "reflect, as JSON"}],
+                include_tools=False, structured=True)
+    assert "frequency_penalty" not in bodies[-1]
+    assert "presence_penalty" not in bodies[-1]
+    assert "structured" not in bodies[-1]
+
+
+def test_a_structured_answer_is_not_polished(fresh, monkeypatch):
+    """The polisher drops a sentence it has seen before; inside JSON that is
+    a hole in the middle of a value."""
+    answer = ('{"belief": "The lecture went well. The lecture went well.", '
+              '"next": "The lecture went well. Ask about the slides."}')
+    monkeypatch.setattr(bt._LM, "chat", lambda messages, **kwargs: {
+        "choices": [{"message": {"role": "assistant", "content": answer}}]})
+    out = bt.call_llm([{"role": "user", "content": "reflect"}],
+                      include_tools=False, structured=True)
+    assert out["choices"][0]["message"]["content"] == answer
+    polished = bt.call_llm([{"role": "user", "content": "reflect"}],
+                           include_tools=False)
+    assert polished["choices"][0]["message"]["content"] != answer
+
+
+@pytest.mark.parametrize("payload, penalised", [
+    ({}, True),
+    ({"tools": [{"x": 1}], "tool_choice": "auto"}, True),
+    ({"tools": [{"x": 1}], "tool_choice": "required"}, False),
+    ({"tools": [{"x": 1}], "tool_choice": {"type": "function"}}, False),
+    ({"response_format": {"type": "json_object"}}, False),
+])
+def test_which_requests_are_penalised(payload, penalised):
+    assert bool(bt._penalties_for(payload)) is penalised
+
+
+def test_the_reflection_asks_for_a_structured_call(monkeypatch):
+    """blue/server/routes/continuity.py's _call is the J-space reflection."""
+    from blue.server.routes import continuity
+    seen = {}
+
+    def call_llm(messages, **kwargs):
+        seen.update(kwargs)
+        return {"choices": [{"message": {"content": "{}"}}]}
+
+    monkeypatch.setattr(continuity.bt, "call_llm", call_llm)
+    continuity._call([{"role": "user", "content": "reflect"}])
+    assert seen.get("structured") is True
