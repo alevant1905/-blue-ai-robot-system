@@ -15,6 +15,7 @@ functions under test only build the prompt and hand it to call_llm.
 import pytest
 
 import bluetools as bt
+from blue.server import mail
 
 
 # Made-up household: the assertions are about whether these reach the prompt.
@@ -55,11 +56,11 @@ def prompt(monkeypatch):
     monkeypatch.setattr(bt, "memory_system", _Memory())
     monkeypatch.setattr(bt, "_voice_note",
                         lambda robot="blue", speaking_to_alex=False: "\n\n[" + PROFILE)
-    monkeypatch.setattr(bt, "_maybe_handle_owner_outbound", lambda body: None)
+    monkeypatch.setattr(mail, "_maybe_handle_owner_outbound", lambda body: None)
     monkeypatch.setattr(bt, "_vision_queue", bt.VisionImageQueue())
 
     def run(original, owner):
-        monkeypatch.setattr(bt, "_email_sender_is_owner", lambda h, s: owner)
+        monkeypatch.setattr(mail, "_email_sender_is_owner", lambda h, s: owner)
         seen.clear()
         reply = bt._generate_reply_for_email(original)
         assert reply, "the stand-in model always answers"

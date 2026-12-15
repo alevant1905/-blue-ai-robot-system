@@ -16,6 +16,7 @@ import os
 import pytest
 
 import bluetools as bt
+from blue.server import mail
 
 
 OWNER = sorted(bt.BLUE_OWNER_ADDRESSES)[0]
@@ -225,8 +226,8 @@ def test_the_default_owner_set_holds_all_three_addresses():
 
 def test_laurier_mail_with_nothing_aligned_is_not_elevated(monkeypatch):
     """A tenant signature and no DMARC pass vouch for nobody at wlu.ca."""
-    monkeypatch.setattr(bt, "BLUE_OWNER_ADDRESSES",
-                        bt.BLUE_OWNER_ADDRESSES | {"owner@wlu.ca"})
+    monkeypatch.setattr(mail, "BLUE_OWNER_ADDRESSES",
+                        mail.BLUE_OWNER_ADDRESSES | {"owner@wlu.ca"})
     assert bt._email_sender_is_owner(
         _headers("mx.google.com; dkim=pass header.i=@lauriercloud.onmicrosoft.com "
                  "header.s=selector1-wlu-ca; spf=pass smtp.mailfrom=owner@wlu.ca"),
@@ -235,8 +236,8 @@ def test_laurier_mail_with_nothing_aligned_is_not_elevated(monkeypatch):
 
 def test_a_colleague_at_the_same_institution_is_not_alex(monkeypatch):
     """A genuine wlu.ca signature proves the institution, not the person."""
-    monkeypatch.setattr(bt, "BLUE_OWNER_ADDRESSES",
-                        bt.BLUE_OWNER_ADDRESSES | {"owner@wlu.ca"})
+    monkeypatch.setattr(mail, "BLUE_OWNER_ADDRESSES",
+                        mail.BLUE_OWNER_ADDRESSES | {"owner@wlu.ca"})
     assert bt._email_sender_is_owner(
         _headers(WLU_STAMP), "Colleague <someone@wlu.ca>") is False
     assert bt._email_sender_is_owner(

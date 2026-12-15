@@ -26,6 +26,7 @@ import types
 import pytest
 
 import bluetools as bt
+from blue.server import mail
 from blue.server import tool_pipeline
 from blue.tool_selector.detectors.calendar import asks_for_reminder
 from blue_relative_days import ReminderPick
@@ -778,10 +779,10 @@ def owner_mail(monkeypatch):
     """bluetools._generate_reply_for_email for Alex's own verified mail, with
     the model, the tools and the memory stubbed."""
     executed, calls, replies = [], [], []
-    monkeypatch.setattr(bt, "_email_sender_is_owner", lambda headers, sender: True)
-    monkeypatch.setattr(bt, "_maybe_handle_owner_outbound", lambda body: None)
-    monkeypatch.setattr(bt, "_email_preexecute_confident_tool", lambda *a, **k: False)
-    monkeypatch.setattr(bt, "_inject_pending_vision", lambda messages, **k: False)
+    monkeypatch.setattr(mail, "_email_sender_is_owner", lambda headers, sender: True)
+    monkeypatch.setattr(mail, "_maybe_handle_owner_outbound", lambda body: None)
+    monkeypatch.setattr(mail, "_email_preexecute_confident_tool", lambda *a, **k: False)
+    monkeypatch.setattr(mail, "_inject_pending_vision", lambda messages, **k: False)
     if getattr(bt, "memory_system", None):
         monkeypatch.setattr(bt.memory_system, "build_context", lambda *a, **k: [])
 

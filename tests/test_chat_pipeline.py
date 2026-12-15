@@ -24,6 +24,7 @@ import types
 import pytest
 
 import bluetools as bt
+from blue.server import mail
 
 
 # --------------------------------------------------------------------------
@@ -708,7 +709,7 @@ def test_an_owner_composition_by_email_never_mails_a_written_call(chat, monkeypa
     branch returned before it: a piece that was only a call went out as the
     markup signed "Blue" (review of 1c44491)."""
     monkeypatch.setattr(bt, "_infer_expertise_folders", lambda body: ["Publications"])
-    monkeypatch.setattr(bt, "_gather_owner_work_sources", lambda body, folders: (
+    monkeypatch.setattr(mail, "_gather_owner_work_sources", lambda body, folders: (
         "[1] [memory.pdf]\nMemory is a practice.", ["memory.pdf"]))
     drafts = []
     monkeypatch.setattr(bt, "call_llm", lambda *a, **k: {"choices": [{
