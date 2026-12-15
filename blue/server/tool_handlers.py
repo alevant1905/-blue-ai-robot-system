@@ -183,11 +183,11 @@ def _tool_recall_visual_memory(tool_name, tool_args):
 
         if query:
             observations = vm.search_observations(
-                query, limit=10, observer=bt._ACTIVE_CHAT_ROBOT)
+                query, limit=10, observer=bt._active_chat_robot())
             search_type = f"search for '{query}'"
         else:
             observations = vm.get_visual_timeline(
-                hours, observer=bt._ACTIVE_CHAT_ROBOT)
+                hours, observer=bt._active_chat_robot())
             search_type = f"timeline (last {hours}h)"
 
         if not observations:
@@ -215,14 +215,14 @@ def _tool_recall_visual_memory(tool_name, tool_args):
 
         # Also get scene change info
         changes = vm.detect_scene_changes(
-            "", observer=bt._ACTIVE_CHAT_ROBOT)
+            "", observer=bt._active_chat_robot())
         result = {
             "success": True,
             "search_type": search_type,
             "total_memories": len(formatted),
             "observations": formatted,
             "_instruction": (
-                f"These are {bt._ACTIVE_CHAT_ROBOT}'s own camera observations. "
+                f"These are {bt._active_chat_robot()}'s own camera observations. "
                 "Summarize them naturally with times and places. Distinguish "
                 "embedding matches from names merely mentioned in prose."
             )
@@ -765,7 +765,7 @@ def _tool_who_do_i_know(tool_name, tool_args):
 
             for person in people:
                 sighting = vm.get_person_sighting(
-                    person['name'], bt._ACTIVE_CHAT_ROBOT)
+                    person['name'], bt._active_chat_robot())
                 result["people"].append({
                     "name": person['name'],
                     "relationship": person['relationship'],

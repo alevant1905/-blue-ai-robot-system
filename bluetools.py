@@ -3608,8 +3608,7 @@ def _save_visual_observation(description: str, observer: str = None):
         observer = str(
             observer
             or _last_vision_recognition.get("observer")
-            or _ACTIVE_CHAT_ROBOT
-            or "blue"
+            or _active_chat_robot()
         ).strip().lower()
         raw_matches = _last_vision_recognition.get("matches") or []
         recognition_matches = []
@@ -3690,7 +3689,7 @@ def _visual_context_block(text: str, max_entities: int = 4,
         return ""
     try:
         vm = get_visual_memory()
-        observer = str(observer or _ACTIVE_CHAT_ROBOT or "blue").strip().lower()
+        observer = str(observer or _active_chat_robot()).strip().lower()
         lines = []
         for kind, rows in (('person', vm.get_recognition_people() or []),
                            ('place', vm.get_all_places() or [])):
@@ -5331,8 +5330,7 @@ def _syllabi_by_course(docs=None) -> Dict[str, list]:
 def _in_library_focus(d) -> bool:
     """A document the chat Context panel's picks include; every document
     when nothing is picked."""
-    focus_docs = list(globals().get("_ACTIVE_FOCUS_DOCS") or [])
-    focus_folders = list(globals().get("_ACTIVE_FOCUS_FOLDERS") or [])
+    focus_docs, focus_folders = _active_focus()
     if not (focus_docs or focus_folders):
         return True
     if (d.get('filename') or '') in focus_docs:
@@ -5350,8 +5348,8 @@ def _focus_courses(docs, every) -> set:
     or that folder), "follow the specific requirements of the assignment as
     stated in the syllabus" after a DH399 reading report got nothing, and
     went back to a search of the reading (review of e897c8b)."""
-    focus_docs = set(globals().get("_ACTIVE_FOCUS_DOCS") or [])
-    focus_folders = list(globals().get("_ACTIVE_FOCUS_FOLDERS") or [])
+    focus_docs, focus_folders = _active_focus()
+    focus_docs = set(focus_docs)
     if not (focus_docs or focus_folders):
         return set(every)
     codes = {code for code, syll in every.items()
@@ -5491,8 +5489,7 @@ def _syllabus_section_note(conversation_messages) -> str:
     # outside them; one the thread only implies must be among them when
     # they belong to a course, and is never swapped for a picked one.
     picked = _focus_courses(docs, every)
-    focused = bool(globals().get("_ACTIVE_FOCUS_DOCS")
-                   or globals().get("_ACTIVE_FOCUS_FOLDERS"))
+    focused = any(_active_focus())
     other_day = day is not None and day != _date.today()
     codes = known(newest)
     if not names_a_course(newest) and not (other_day and re.search(
@@ -5643,7 +5640,7 @@ def _syllabus_schedule_text(max_docs: int = 2, query: str = ""):
     # the user actually selected, so a course/schedule/readings question can
     # never pull in a DIFFERENT course's syllabus. With nothing focused, behave
     # as before (any syllabus in the library).
-    if globals().get("_ACTIVE_FOCUS_DOCS") or globals().get("_ACTIVE_FOCUS_FOLDERS"):
+    if any(_active_focus()):
         syll = [d for d in syll if _in_library_focus(d)]
         if not syll:
             # Focused, but no selected syllabus — don't fall back to the whole
@@ -5782,20 +5779,21 @@ def search_documents_rag(query: str, max_results: int = 3) -> str:
     # Library focus (chat Context panel): when Alex has pinned specific
     # documents for this conversation, answer from exactly those files
     # (file-scoped RAG) instead of the whole library.
-    if _ACTIVE_FOCUS_DOCS:
+    focus_docs, focus_folders = _active_focus()
+    if focus_docs:
         try:
             from blue.tools.rag import search_in_documents, get_stats
             stats = get_stats()
             if stats.get('available') and stats.get('total_chunks', 0) > 0:
-                results = search_in_documents(query, _ACTIVE_FOCUS_DOCS,
+                results = search_in_documents(query, focus_docs,
                                               max_results=max(6, max_results))
                 if results:
                     print(f"   [FOCUS] {len(results)} chunk(s) from "
-                          f"{len(_ACTIVE_FOCUS_DOCS)} pinned doc(s)")
+                          f"{len(focus_docs)} pinned doc(s)")
                     return _format_doc_chunks(results, is_expertise=True)
                 print("   [FOCUS] nothing relevant in the pinned doc(s)")
                 return ("I focused on the document(s) you selected ("
-                        + ", ".join(_ACTIVE_FOCUS_DOCS) + ") but didn't find "
+                        + ", ".join(focus_docs) + ") but didn't find "
                         "anything relevant to that in them.")
         except Exception as e:
             log.warning(f"[FOCUS] doc-scoped search failed: {e}")
@@ -5806,8 +5804,8 @@ def search_documents_rag(query: str, max_results: int = 3) -> str:
     # work" → the publications folder, a folder name, …). A library-focus folder
     # pick (Context panel) overrides the inferred scope; [] = whole library.
     try:
-        if _ACTIVE_FOCUS_FOLDERS:
-            scope_folders = list(_ACTIVE_FOCUS_FOLDERS)
+        if focus_folders:
+            scope_folders = list(focus_folders)
         else:
             scope_folders = _infer_expertise_folders(query)
     except Exception:
@@ -6205,17 +6203,38 @@ def view_image(filename: str = None, query: str = None) -> str:
     })
 
 
-# Which robot the current chat turn is addressed to — set by process_with_tools
-# so camera aiming moves the RIGHT head (Blue's page vs Hexia's page).
+# Which robot the current chat turn is addressed to, so camera aiming moves
+# the RIGHT head and his observations are filed as his (Blue's page vs
+# Hexia's page) — and the chat Context panel's library picks for the turn:
+# when non-empty, his document awareness (<focused_documents>) and his
+# search_documents calls are scoped to exactly these picks instead of the
+# whole library.
+#
+# Read them through _active_chat_robot() and _active_focus(), never the
+# names below. process_with_tools keeps them on its own thread for the turn
+# (_CHAT_TURN): Waitress serves 8 requests at once, and as plain module
+# globals a Panel turn and a phone chat running together could swap robots
+# (an observation saved as the wrong robot's) or library picks mid-turn.
+# The module values are what a reader outside any turn sees — the last
+# turn's, as before (speech after the reply) — and what tests set.
 _ACTIVE_CHAT_ROBOT = "blue"
-
-# Library-focus selection for the current chat turn (the chat Context panel's
-# document picker). Set by process_with_tools from the request's `focus`; when
-# non-empty, Blue's document awareness (<focused_documents>) and his
-# search_documents calls are scoped to exactly these picks instead of the whole
-# library. Reset every turn so a stale selection never leaks across requests.
 _ACTIVE_FOCUS_DOCS: List[str] = []      # specific filenames
 _ACTIVE_FOCUS_FOLDERS: List[str] = []   # library folder rel-paths (POSIX)
+_CHAT_TURN = threading.local()
+
+
+def _active_chat_robot() -> str:
+    """The robot this thread's chat turn is addressed to."""
+    return getattr(_CHAT_TURN, "robot", None) or _ACTIVE_CHAT_ROBOT or "blue"
+
+
+def _active_focus() -> Tuple[List[str], List[str]]:
+    """(documents, folders) pinned in the Context panel for this thread's
+    turn; two empty lists when nothing is. Copies, safe to change."""
+    if getattr(_CHAT_TURN, "robot", None) is not None:
+        return list(_CHAT_TURN.focus_docs), list(_CHAT_TURN.focus_folders)
+    return (list(globals().get("_ACTIVE_FOCUS_DOCS") or []),
+            list(globals().get("_ACTIVE_FOCUS_FOLDERS") or []))
 
 
 def _zoomed_frame(frame, zoom, region: str = "center"):
@@ -6409,7 +6428,8 @@ def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center
             if d in ("left", "right", "up", "down", "center", "centre",
                      "forward", "front", "straight", "ahead"):
                 try:
-                    head_key = _robot_cfg(robot or _ACTIVE_CHAT_ROBOT).get("head", robot or _ACTIVE_CHAT_ROBOT)
+                    _who = robot or _active_chat_robot()
+                    head_key = _robot_cfg(_who).get("head", _who)
                     head = blue_head.get_head(head_key)
                     if head.is_available() and head.look(d, speed=5.0):
                         aimed = "center" if d in ("centre", "forward", "front",
@@ -11051,7 +11071,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
     if _vision_queue.has_images():
         print(f"   [VISION] Injecting {len(_vision_queue.pending_images)} image(s)")
         _last_vision_recognition = {
-            "observer": (_ACTIVE_CHAT_ROBOT or "blue").strip().lower(),
+            "observer": _active_chat_robot().strip().lower(),
             "matches": [],
         }
 
@@ -11196,13 +11216,13 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
             if VISUAL_MEMORY_AVAILABLE:
                 try:
                     history_context = vm.get_visual_history_context(
-                        limit=3, observer=_ACTIVE_CHAT_ROBOT)
+                        limit=3, observer=_active_chat_robot())
                     if history_context:
                         vision_prompt_parts.append("")
                         vision_prompt_parts.append(history_context)
                         # Add scene change detection hint
                         changes = vm.detect_scene_changes(
-                            "", observer=_ACTIVE_CHAT_ROBOT)
+                            "", observer=_active_chat_robot())
                         if changes.get("has_previous"):
                             vision_prompt_parts.append(
                                 f"\n[SCENE CONTEXT: Your last observation was {changes['time_since']} ago. "
@@ -12254,11 +12274,10 @@ def _build_focus_block() -> str:
     authoritative source for this conversation.
 
     Returns '' when nothing is pinned — the caller then falls back to the
-    whole-library <expertise> block. The pins live in the per-turn globals
-    _ACTIVE_FOCUS_DOCS / _ACTIVE_FOCUS_FOLDERS (set by process_with_tools).
+    whole-library <expertise> block. The pins are this turn's
+    (_active_focus(), set by process_with_tools).
     """
-    docs = list(globals().get("_ACTIVE_FOCUS_DOCS") or [])
-    folders = list(globals().get("_ACTIVE_FOCUS_FOLDERS") or [])
+    docs, folders = _active_focus()
     if not docs and not folders:
         return ""
     lines = [f"- folder: {f} (everything filed under it)" for f in folders]
@@ -14754,7 +14773,22 @@ def _pin_short_turn_note(conversation_messages, note) -> None:
         return
 
 
-def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str = "Alex", voice: bool = False, robot: str = "blue", language: str = "", focus: Optional[Dict] = None, system_addendum: str = "", on_token=None, heard: bool = False, decide_thinking: bool = False, length_follows_turn: bool = False) -> Dict:
+def process_with_tools(messages: List[Dict], *args, **kwargs) -> Dict:
+    """One chat turn with tool support; see _process_with_tools_turn.
+
+    The turn's robot and library picks are kept on this thread for exactly
+    the turn (_CHAT_TURN), then put back as they were, so they neither leak
+    into another request on a pooled Waitress thread nor end a turn that
+    called this one."""
+    saved = dict(vars(_CHAT_TURN))
+    try:
+        return _process_with_tools_turn(messages, *args, **kwargs)
+    finally:
+        vars(_CHAT_TURN).clear()
+        vars(_CHAT_TURN).update(saved)
+
+
+def _process_with_tools_turn(messages: List[Dict], _pre_selection=None, user_name: str = "Alex", voice: bool = False, robot: str = "blue", language: str = "", focus: Optional[Dict] = None, system_addendum: str = "", on_token=None, heard: bool = False, decide_thinking: bool = False, length_follows_turn: bool = False) -> Dict:
     """Process conversation with tool support. `robot` selects which persona is
     speaking (Blue by default; "hexia" for her chat page). `focus` carries the
     chat Context panel's library picks ({"docs": [...], "folders": [...]}),
@@ -14769,15 +14803,23 @@ def process_with_tools(messages: List[Dict], _pre_selection=None, user_name: str
     message that asks for nothing long (blue/server/reply_budget.py). Panel
     has its own length contract and does not pass it."""
     global _ACTIVE_CHAT_ROBOT, _ACTIVE_FOCUS_DOCS, _ACTIVE_FOCUS_FOLDERS
-    _ACTIVE_CHAT_ROBOT = (robot or "blue").strip().lower()
-    # Set the library-focus globals up front — build_dynamic_system_message and
-    # search_documents_rag both read them — and reset them every turn.
+    # The turn's robot and library picks, up front — build_dynamic_system_message
+    # and search_documents_rag both read them — set every turn, for this
+    # thread (_active_chat_robot / _active_focus). The module copies are for
+    # readers outside any turn.
     _focus = focus if isinstance(focus, dict) else {}
-    _ACTIVE_FOCUS_DOCS = [str(x).strip() for x in (_focus.get("docs") or []) if str(x).strip()]
-    _ACTIVE_FOCUS_FOLDERS = [str(x).strip() for x in (_focus.get("folders") or []) if str(x).strip()]
-    if _ACTIVE_FOCUS_DOCS or _ACTIVE_FOCUS_FOLDERS:
-        log.info(f"[FOCUS] {len(_ACTIVE_FOCUS_DOCS)} doc(s), "
-                 f"{len(_ACTIVE_FOCUS_FOLDERS)} folder(s) pinned for this turn")
+    turn_robot = (robot or "blue").strip().lower()
+    focus_docs = [str(x).strip() for x in (_focus.get("docs") or []) if str(x).strip()]
+    focus_folders = [str(x).strip() for x in (_focus.get("folders") or []) if str(x).strip()]
+    _CHAT_TURN.robot = turn_robot
+    _CHAT_TURN.focus_docs = focus_docs
+    _CHAT_TURN.focus_folders = focus_folders
+    _ACTIVE_CHAT_ROBOT = turn_robot
+    _ACTIVE_FOCUS_DOCS = list(focus_docs)
+    _ACTIVE_FOCUS_FOLDERS = list(focus_folders)
+    if focus_docs or focus_folders:
+        log.info(f"[FOCUS] {len(focus_docs)} doc(s), "
+                 f"{len(focus_folders)} folder(s) pinned for this turn")
     conversation_messages = messages.copy()
 
     conversation_messages = _chat_system_message(

@@ -451,7 +451,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             if improved_force_tool == "email_snapshot" and hallucinated_tool in (
                     "send_gmail", "reply_gmail", "capture_camera"):
                 if bt._last_vision_image_paths and content:
-                    bt._save_visual_observation(content, observer=bt._ACTIVE_CHAT_ROBOT)
+                    bt._save_visual_observation(content, observer=bt._active_chat_robot())
                 return response, pending_force_tool
 
             # The retry is meant for COMPOUND requests ("browse + email"):
@@ -477,7 +477,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                         f"— treating it as narration about past mail."
                     )
                     if bt._last_vision_image_paths and content:
-                        bt._save_visual_observation(content, observer=bt._ACTIVE_CHAT_ROBOT)
+                        bt._save_visual_observation(content, observer=bt._active_chat_robot())
                     return response, pending_force_tool
 
             # Same safety gate as the main loop: a send/mail claim the user
@@ -489,7 +489,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                 cleaned = bt._scrub_action_claim_sentences(content, hallucinated_tool)
                 response["choices"][0]["message"]["content"] = cleaned
                 if bt._last_vision_image_paths and cleaned:
-                    bt._save_visual_observation(cleaned, observer=bt._ACTIVE_CHAT_ROBOT)
+                    bt._save_visual_observation(cleaned, observer=bt._active_chat_robot())
                 return response, pending_force_tool
 
             print(f"   [WARN] Fast-exec model claimed to {hallucinated_tool} after {improved_force_tool} — running it for real")
@@ -517,7 +517,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             # Fall through to the iteration loop; do NOT return.
         else:
             if bt._last_vision_image_paths and content:
-                bt._save_visual_observation(content, observer=bt._ACTIVE_CHAT_ROBOT)
+                bt._save_visual_observation(content, observer=bt._active_chat_robot())
             return response, pending_force_tool
     else:
         # The tool already ran; only the call that words its result failed.
@@ -1285,7 +1285,7 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
                 cleaned = bt._scrub_action_claim_sentences(content, hallucinated_tool)
                 response["choices"][0]["message"]["content"] = cleaned
                 if bt._last_vision_image_paths and cleaned:
-                    bt._save_visual_observation(cleaned, observer=bt._ACTIVE_CHAT_ROBOT)
+                    bt._save_visual_observation(cleaned, observer=bt._active_chat_robot())
                 return False, None
             repairs.phantom_claim = True
             print(f"   [WARN] AI claimed {hallucinated_tool} nobody asked for — regenerating, NOT executing")
@@ -1352,7 +1352,7 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
     # Auto-save visual observation if this response was about an image
     content = assistant_message.get("content", "")
     if bt._last_vision_image_paths and content:
-        bt._save_visual_observation(content, observer=bt._ACTIVE_CHAT_ROBOT)
+        bt._save_visual_observation(content, observer=bt._active_chat_robot())
 
     print("[OK] Response complete (no tool calls)")
     return False, None
@@ -1659,7 +1659,7 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
                     if isinstance(call, dict)
                 })
                 return bt.model_unavailable_reply(
-                    bt._ACTIVE_CHAT_ROBOT, user_name,
+                    bt._active_chat_robot(), user_name,
                     tool_ran=", ".join(_ran) or None)
             return response
 
@@ -1696,7 +1696,7 @@ def run_tool_loop(_detect_msg, _identity_kind, conversation_messages,
             )
 
         if not response:
-            return bt.model_unavailable_reply(bt._ACTIVE_CHAT_ROBOT, user_name)
+            return bt.model_unavailable_reply(bt._active_chat_robot(), user_name)
 
         # A malformed reply must degrade, not raise. LM Studio can answer with
         # {"error": ...} or an empty choices list — an unloaded model, a
