@@ -657,6 +657,11 @@ CHAT_HTML = """
             return 'other';
         }
 
+        // This window's own id, sent with its attachments, eye frames and
+        // messages: the server keeps the images staged here for this window's
+        // next message only, never a conversation in another tab or device.
+        const CHAT_WINDOW = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+
         // Conversation as sent to the API (role/content). Persona + memory are
         // applied server-side, so we only carry the user/assistant turns.
         let apiMessages = [];
@@ -709,7 +714,8 @@ CHAT_HTML = """
             fileInput.value = '';
             attachBtn.disabled = true;
             try {
-                const res = await fetch('/chat/attach', { method: 'POST', body: fd });
+                const res = await fetch('/chat/attach', { method: 'POST',
+                    headers: { 'X-Blue-Chat-Window': CHAT_WINDOW }, body: fd });
                 let data = null;
                 try { data = await res.json(); } catch (_) { /* non-JSON (e.g. HTML error page) */ }
                 if (data && data.attachments) {
@@ -890,7 +896,8 @@ CHAT_HTML = """
                 preview = startReplyPreview(streamId, thinking.querySelector('.bubble'));
                 const res = await fetch('/v1/chat/completions', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Blue-Device': blueDeviceTag() },
+                    headers: { 'Content-Type': 'application/json', 'X-Blue-Device': blueDeviceTag(),
+                               'X-Blue-Chat-Window': CHAT_WINDOW },
                     body: JSON.stringify({ messages: apiMessages, voice: isVoiceTurn, robot: ROBOT.id,
                                            language: (LANG_MODE !== 'auto' ? LANG_MODE : ''),
                                            research: researchOn, wiki: wikiOn, focus: FOCUS,
@@ -2788,7 +2795,8 @@ CHAT_HTML = """
                 eyeStatus('uploading frame\\u2026');
                 const fd = new FormData();
                 fd.append('frame', dataUrlToBlob(durl), 'eyes.jpg');
-                return fetch('/chat/eyes', { method: 'POST', headers: { 'X-Blue-Device': blueDeviceTag() }, body: fd })
+                return fetch('/chat/eyes', { method: 'POST', headers: { 'X-Blue-Device': blueDeviceTag(),
+                                             'X-Blue-Chat-Window': CHAT_WINDOW }, body: fd })
                     .then(function (res) {
                         if (!res || !res.ok) { throw new Error('upload HTTP ' + (res ? res.status : '?')); }
                         eyeStatus('sent to Blue');

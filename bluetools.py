@@ -3527,7 +3527,75 @@ class VisionImageQueue:
         """Check if there are pending images."""
         return len(self.pending_images) > 0
 
-_vision_queue = VisionImageQueue()
+
+# The chat page names its own window (browser tab) in this header on every
+# attachment, eye frame and message, so an image staged in one window is seen
+# by that window's next message only. With one queue for the whole server, a
+# photo attached on the phone could be described in a conversation running on
+# the PC at the same moment, or by Panel (2026-12-15).
+_CHAT_WINDOW_HEADER = "X-Blue-Chat-Window"
+_CHAT_WINDOW_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _chat_window() -> str:
+    """The chat window this request came from; '' for anything else: a page
+    that sends no window (Panel, an older chat page), the email thread,
+    background work."""
+    try:
+        from flask import has_request_context
+        if not has_request_context():
+            return ""
+        window = (request.headers.get(_CHAT_WINDOW_HEADER) or "").strip()
+    except Exception:
+        return ""
+    return window if _CHAT_WINDOW_RE.match(window) else ""
+
+
+class ChatWindowVisionQueues:
+    """The vision queue: one VisionImageQueue per chat window, behind that
+    class's own interface, so every caller (add_image, has_images,
+    pending_images, ...) reaches the queue of the window its request came
+    from without knowing it. Everything without a window shares the ''
+    queue, as the whole server used to.
+
+    A window's queue is dropped after a day unused: a window has an id per
+    page load, so closed tabs would otherwise pile up."""
+
+    IDLE_SECONDS = 24 * 3600
+
+    def __init__(self):
+        self._queues: Dict[str, VisionImageQueue] = {}
+        self._used: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def for_window(self, window: str) -> VisionImageQueue:
+        now = _time.time()
+        with self._lock:
+            for stale in [w for w, at in self._used.items()
+                          if w and now - at > self.IDLE_SECONDS]:
+                self._queues.pop(stale, None)
+                self._used.pop(stale, None)
+            queue = self._queues.get(window)
+            if queue is None:
+                queue = self._queues[window] = VisionImageQueue()
+            self._used[window] = now
+            return queue
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            # Its own fields (before __init__ set them, e.g. in a copy) and
+            # dunders are never a window queue's.
+            raise AttributeError(name)
+        return getattr(self.for_window(_chat_window()), name)
+
+    def __setattr__(self, name, value):
+        if name in ("pending_images", "viewed_images"):
+            setattr(self.for_window(_chat_window()), name, value)
+        else:
+            object.__setattr__(self, name, value)
+
+
+_vision_queue = ChatWindowVisionQueues()
 
 # Track image paths from the last vision injection so we can save the LLM's description
 _last_vision_image_paths = []
@@ -3539,9 +3607,12 @@ _last_vision_recognition = {"observer": "blue", "matches": []}
 # Sticky reference to the most recently shown image, so chat follow-ups
 # ("what color is it?") can reuse it for a short window without re-uploading.
 # Kept separate from _last_vision_image_paths, which the observation logger
-# clears after each turn.
+# clears after each turn. Reused only in the chat window it was shown in: each
+# window's queue has its own record of what it has seen, so in another window
+# the image would be new and shown there.
 _recent_image_paths = []
 _recent_image_at = 0.0
+_recent_image_window = ""
 
 _IMAGE_FOLLOWUP_CUES = (
     "it", "this", "that", "the image", "the photo", "the picture", "the pic",
@@ -11041,8 +11112,9 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
     # asking about the one they shared a moment ago, re-attach it so questions
     # like "what color is it?" work without re-uploading. Bounded window
     # (BLUE_IMAGE_MEMORY_MIN, default 5 minutes).
-    global _recent_image_paths, _recent_image_at
-    if not _vision_queue.has_images() and _recent_image_paths:
+    global _recent_image_paths, _recent_image_at, _recent_image_window
+    if (not _vision_queue.has_images() and _recent_image_paths
+            and globals().get("_recent_image_window", "") == _chat_window()):
         import time as _t
         try:
             _win_min = int(os.environ.get("BLUE_IMAGE_MEMORY_MIN", "5"))
@@ -11325,6 +11397,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
         import time as _t
         _recent_image_paths = list(_last_vision_image_paths)
         _recent_image_at = _t.time()
+        _recent_image_window = _chat_window()
         _vision_queue.mark_as_viewed()
         _vision_queue.clear()
 
