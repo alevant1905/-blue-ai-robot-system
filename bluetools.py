@@ -797,13 +797,52 @@ class ConversationState:
         return None
 
 
-# Global conversation state
-_conversation_state = ConversationState()
+# One state per conversation: the chat window it is in and the robot talking.
+# It was a single global until 2026-12-15, so "no, make it blue" in one
+# window could correct the tool another window had just used, and the
+# no-repeat filter dropped sentences Blue had said to someone else entirely
+# (Hexia to Vilda, say) from a reply to Alex.
+_CONVERSATION_STATES: "OrderedDict[tuple, ConversationState]" = None
+_CONVERSATION_STATES_MAX = 64
+_CONVERSATION_STATES_LOCK = threading.Lock()
 
 
-def get_conversation_state() -> ConversationState:
-    """Get the global conversation state."""
-    return _conversation_state
+def _conversation_key() -> tuple:
+    try:
+        window = _chat_window()
+    except Exception:
+        window = ""
+    try:
+        robot = _active_chat_robot()
+    except Exception:
+        robot = "blue"
+    return (window or "", (robot or "blue").strip().lower())
+
+
+def get_conversation_state(key: Optional[tuple] = None) -> ConversationState:
+    """The state of the conversation this request belongs to."""
+    global _CONVERSATION_STATES
+    from collections import OrderedDict
+    key = key or _conversation_key()
+    with _CONVERSATION_STATES_LOCK:
+        if _CONVERSATION_STATES is None:
+            _CONVERSATION_STATES = OrderedDict()
+        state = _CONVERSATION_STATES.get(key)
+        if state is None:
+            state = _CONVERSATION_STATES[key] = ConversationState()
+            while len(_CONVERSATION_STATES) > _CONVERSATION_STATES_MAX:
+                _CONVERSATION_STATES.popitem(last=False)
+        else:
+            _CONVERSATION_STATES.move_to_end(key)
+        return state
+
+
+def latest_conversation_state() -> ConversationState:
+    """Whichever conversation was active most recently (for /stats)."""
+    with _CONVERSATION_STATES_LOCK:
+        if _CONVERSATION_STATES:
+            return next(reversed(_CONVERSATION_STATES.values()))
+    return get_conversation_state(("", "blue"))
 
 
 def validate_response_quality(response: str, query: str) -> Dict[str, Any]:
@@ -3732,6 +3771,33 @@ _last_vision_image_paths = []
 # model omits a name, and so recognition provenance reaches regular memory.
 _last_vision_recognition = {"observer": "blue", "matches": []}
 
+# Inside a chat turn those two belong to the turn, not the module. They were
+# plain globals, so when two windows were answered at once one turn's reply
+# could be saved as the description of the other turn's photo, with the
+# other photo's face matches. A turn now keeps its own copies on _CHAT_TURN,
+# set empty when it starts (_process_with_tools_turn), and only reads those.
+# The module copies are still written, for code outside a turn and the tests.
+_TURN_VISION_NAMES = ("_last_vision_image_paths", "_last_vision_recognition")
+
+
+def _in_chat_turn() -> bool:
+    return getattr(_CHAT_TURN, "robot", None) is not None
+
+
+def _turn_vision(name: str):
+    if _in_chat_turn() and hasattr(_CHAT_TURN, name):
+        return getattr(_CHAT_TURN, name)
+    return globals()[name]
+
+
+def _set_turn_vision(name: str, value) -> None:
+    if name not in _TURN_VISION_NAMES:
+        raise KeyError(name)
+    globals()[name] = value
+    if _in_chat_turn():
+        setattr(_CHAT_TURN, name, value)
+
+
 # Sticky reference to the most recently shown image, so chat follow-ups
 # ("what color is it?") can reuse it for a short window without re-uploading.
 # Kept separate from _last_vision_image_paths, which the observation logger
@@ -3796,15 +3862,16 @@ def _refers_to_recent_image(text: str) -> bool:
 
 def _save_visual_observation(description: str, observer: str = None):
     """Save vision prose plus deterministic recognition into regular memory."""
-    global _last_vision_image_paths, _last_vision_recognition
-    if not _last_vision_image_paths or not description or not VISUAL_MEMORY_AVAILABLE:
-        _last_vision_image_paths = []
-        _last_vision_recognition = {"observer": "blue", "matches": []}
+    shown = _turn_vision("_last_vision_image_paths")
+    recognition = _turn_vision("_last_vision_recognition") or {}
+    if not shown or not description or not VISUAL_MEMORY_AVAILABLE:
+        _set_turn_vision("_last_vision_image_paths", [])
+        _set_turn_vision("_last_vision_recognition", {"observer": "blue", "matches": []})
         return
 
     try:
         vm = get_visual_memory()
-        image_path = _last_vision_image_paths[0]
+        image_path = shown[0]
 
         # Compute image hash
         import hashlib
@@ -3837,10 +3904,10 @@ def _save_visual_observation(description: str, observer: str = None):
 
         observer = str(
             observer
-            or _last_vision_recognition.get("observer")
+            or recognition.get("observer")
             or _active_chat_robot()
         ).strip().lower()
-        raw_matches = _last_vision_recognition.get("matches") or []
+        raw_matches = recognition.get("matches") or []
         recognition_matches = []
         for match in raw_matches:
             if not isinstance(match, dict) or not match.get("name"):
@@ -3904,8 +3971,8 @@ def _save_visual_observation(description: str, observer: str = None):
     except Exception as e:
         print(f"[VISUAL-MEMORY] Error saving observation: {e}")
     finally:
-        _last_vision_image_paths = []
-        _last_vision_recognition = {"observer": "blue", "matches": []}
+        _set_turn_vision("_last_vision_image_paths", [])
+        _set_turn_vision("_last_vision_recognition", {"observer": "blue", "matches": []})
 
 
 def _visual_context_block(text: str, max_entities: int = 4,
@@ -11254,9 +11321,6 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
     `_inject_pending_vision`, which does the same for the email path with
     less context around it - the two are deliberately separate.
     """
-    # Declared here because the assignment lives further down; the other
-    # vision globals declare themselves where they are written.
-    global _last_vision_recognition
     # Set in the camera-capture branch below, tested outside it. It was read
     # through locals().get() so an attached-images turn - which never takes
     # that branch - could not hit an unbound name. It never could anyway:
@@ -11308,10 +11372,11 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                     print("   [VISION] re-attached recent image for a follow-up")
     if _vision_queue.has_images():
         print(f"   [VISION] Injecting {len(_vision_queue.pending_images)} image(s)")
-        _last_vision_recognition = {
+        _recognition = {
             "observer": _active_chat_robot().strip().lower(),
             "matches": [],
         }
+        _set_turn_vision("_last_vision_recognition", _recognition)
 
         # Kid "look" frames (Vilda's iPad camera) are marked ambient: Blue gives a
         # warm, brief reaction instead of a forensic description, and we skip the
@@ -11396,7 +11461,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                                         "confidence": _confidence,
                                         "method": "opencv_sface",
                                     }
-                            _last_vision_recognition["matches"] = list(
+                            _recognition["matches"] = list(
                                 _canonical_matches.values())
                             _names = list(_canonical_matches)
                             _unknown = _fr.get("unknown_faces", 0)
@@ -11560,9 +11625,9 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
         # the image. Not for a photo brought back for a follow-up: it was
         # logged as an observation when first seen, and "it's navy blue" is
         # not a new one.
-        global _last_vision_image_paths
         _shown_paths = [img.filepath for img in _vision_queue.pending_images]
-        _last_vision_image_paths = [] if _reattached else list(_shown_paths)
+        _set_turn_vision("_last_vision_image_paths",
+                         [] if _reattached else list(_shown_paths))
         # Remember this image for short-window chat follow-ups.
         import time as _t
         _recent_image_paths = _shown_paths
@@ -15057,6 +15122,10 @@ def _process_with_tools_turn(messages: List[Dict], _pre_selection=None, user_nam
     _CHAT_TURN.robot = turn_robot
     _CHAT_TURN.focus_docs = focus_docs
     _CHAT_TURN.focus_folders = focus_folders
+    # Nothing shown yet in THIS turn, whatever another window's turn has
+    # put in the module copies (_turn_vision).
+    _CHAT_TURN._last_vision_image_paths = []
+    _CHAT_TURN._last_vision_recognition = {"observer": turn_robot, "matches": []}
     _ACTIVE_CHAT_ROBOT = turn_robot
     _ACTIVE_FOCUS_DOCS = list(focus_docs)
     _ACTIVE_FOCUS_FOLDERS = list(focus_folders)

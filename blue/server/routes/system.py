@@ -278,7 +278,7 @@ def register(app):
     @app.route('/stats', methods=['GET'])
     def session_stats():
         """v8: Get session statistics for debugging and optimization."""
-        state = bt.get_conversation_state()
+        state = bt.latest_conversation_state()
         stats = state.get_session_stats()
     
         # Add additional stats

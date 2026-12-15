@@ -450,7 +450,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             # email; forcing capture_camera would bt.re-shoot for nothing.
             if improved_force_tool == "email_snapshot" and hallucinated_tool in (
                     "send_gmail", "reply_gmail", "capture_camera"):
-                if bt._last_vision_image_paths and content:
+                if bt._turn_vision("_last_vision_image_paths") and content:
                     bt._save_visual_observation(content, observer=bt._active_chat_robot())
                 return response, pending_force_tool
 
@@ -476,7 +476,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                         f"read (\"{(last_user_message or '')[:60]}\") "
                         f"— treating it as narration about past mail."
                     )
-                    if bt._last_vision_image_paths and content:
+                    if bt._turn_vision("_last_vision_image_paths") and content:
                         bt._save_visual_observation(content, observer=bt._active_chat_robot())
                     return response, pending_force_tool
 
@@ -488,7 +488,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                       f"no such action — scrubbing the claim instead of executing it")
                 cleaned = bt._scrub_action_claim_sentences(content, hallucinated_tool)
                 response["choices"][0]["message"]["content"] = cleaned
-                if bt._last_vision_image_paths and cleaned:
+                if bt._turn_vision("_last_vision_image_paths") and cleaned:
                     bt._save_visual_observation(cleaned, observer=bt._active_chat_robot())
                 return response, pending_force_tool
 
@@ -516,7 +516,7 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
             pending_force_tool = hallucinated_tool
             # Fall through to the iteration loop; do NOT return.
         else:
-            if bt._last_vision_image_paths and content:
+            if bt._turn_vision("_last_vision_image_paths") and content:
                 bt._save_visual_observation(content, observer=bt._active_chat_robot())
             return response, pending_force_tool
     else:
@@ -1284,7 +1284,7 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
                 print(f"   [WARN] AI still claiming {hallucinated_tool} nobody asked for — scrubbing the claim")
                 cleaned = bt._scrub_action_claim_sentences(content, hallucinated_tool)
                 response["choices"][0]["message"]["content"] = cleaned
-                if bt._last_vision_image_paths and cleaned:
+                if bt._turn_vision("_last_vision_image_paths") and cleaned:
                     bt._save_visual_observation(cleaned, observer=bt._active_chat_robot())
                 return False, None
             repairs.phantom_claim = True
@@ -1351,7 +1351,7 @@ def _judge_untooled_reply(response, assistant_message, repairs, *,
 
     # Auto-save visual observation if this response was about an image
     content = assistant_message.get("content", "")
-    if bt._last_vision_image_paths and content:
+    if bt._turn_vision("_last_vision_image_paths") and content:
         bt._save_visual_observation(content, observer=bt._active_chat_robot())
 
     print("[OK] Response complete (no tool calls)")
