@@ -9,7 +9,7 @@ the "contents of files" gap were found.
     python scripts/audit_guards.py --all      # every uncaught denial
 
 Anything it surfaces that is genuinely WRONG belongs in
-test_guards_against_recorded_replies.py as a case, with the guard widened
+tests/test_guards_against_recorded_replies.py as a case, with the guard widened
 until it passes. Anything it surfaces that is HONEST ("I don't see it in the
 syllabus") belongs in that file's LEGITIMATE list, so a later widening cannot
 start flagging it.

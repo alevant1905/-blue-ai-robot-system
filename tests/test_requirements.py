@@ -12,7 +12,7 @@ from pathlib import Path
 from packaging.requirements import Requirement
 from packaging.version import Version
 
-REPO = Path(__file__).parent
+REPO = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location(
     "pin_versions", REPO / "scripts" / "pin_versions.py")
 pin_versions = importlib.util.module_from_spec(_SPEC)

@@ -16,7 +16,7 @@ import pytest
 import run
 
 _SPEC = importlib.util.spec_from_file_location(
-    "backup_blue", Path(__file__).parent / "scripts" / "backup_blue.py")
+    "backup_blue", Path(__file__).resolve().parent.parent / "scripts" / "backup_blue.py")
 backup = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(backup)
 

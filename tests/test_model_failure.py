@@ -30,7 +30,7 @@ def http_error(status, body):
 
 @pytest.fixture(autouse=True)
 def _dumps_go_to_tmp(tmp_path, monkeypatch):
-    """_lm_studio_recover writes lm_studio_400_dump_*.json into the cwd."""
+    """_lm_studio_recover writes its dumps under the working folder."""
     monkeypatch.chdir(tmp_path)
 
 

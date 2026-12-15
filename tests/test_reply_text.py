@@ -438,7 +438,7 @@ def test_the_runaway_check_does_not_import_the_blue_package():
     )
     done = subprocess.run(
         [sys.executable, "-c", script],
-        cwd=os.path.dirname(os.path.abspath(__file__)),
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
 

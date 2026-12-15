@@ -12079,12 +12079,17 @@ def _classify_lm_failure(e, body):
     return "server_error" if status >= 500 else "rejected" if status >= 400 else "unknown"
 
 
+_LM_DUMP_DIR = os.path.join("data", "logs", "lm_studio_dumps")
+_LM_DUMP_KEEP = 200
+
+
 def _lm_studio_recover(e, payload):
     """What to do when LM Studio refuses the request.
 
     A context overflow earns one retry at a smaller budget. Anything else is
-    dumped to lm_studio_400_dump_*.json, which is the first thing to read
-    when the model starts 400ing. Returns the retry's result, or None.
+    dumped to data/logs/lm_studio_dumps/lm_studio_400_dump_*.json, which is
+    the first thing to read when the model starts 400ing. Returns the retry's
+    result, or None.
     """
     # Self-heal on context overflow: parse the model's real context size out
     # of the error, retrim to fit, retry once. Avoids depending on the
@@ -12171,7 +12176,18 @@ def _lm_studio_recover(e, payload):
     try:
         import datetime as _dt
         stamp = _dt.datetime.now().strftime('%Y%m%d_%H%M%S')
-        dump_path = f"lm_studio_400_dump_{stamp}.json"
+        # Under data/logs since 2026-12-15 (150 of them had piled up at the
+        # repo root), relative to the working folder like before, and only
+        # the newest _LM_DUMP_KEEP are kept.
+        os.makedirs(_LM_DUMP_DIR, exist_ok=True)
+        dump_path = os.path.join(_LM_DUMP_DIR, f"lm_studio_400_dump_{stamp}.json")
+        try:
+            _old = sorted(n for n in os.listdir(_LM_DUMP_DIR)
+                          if n.startswith("lm_studio_400_dump_"))
+            for _n in _old[:max(0, len(_old) - _LM_DUMP_KEEP + 1)]:
+                os.remove(os.path.join(_LM_DUMP_DIR, _n))
+        except OSError:
+            pass
         slim_messages = []
         for m in payload.get('messages', []):
             slim = dict(m)
