@@ -20,7 +20,7 @@ old top-to-bottom order and reordering it changes which guard wins.
 
 from __future__ import annotations
 
-from blue.logs import swallowed as _swallowed
+from blue.logs import record_event, swallowed as _swallowed
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -104,6 +104,8 @@ class ReplyContext:
 
 def apply(ctx: ReplyContext) -> str:
     """Run the guards in order; the first that matches decides the reply."""
+    failed = []
+    result = ctx.reply
     for guard in GUARDS:
         try:
             corrected = guard(ctx)
@@ -113,11 +115,36 @@ def apply(ctx: ReplyContext) -> str:
             # isolation is strictly safer, since one failure no longer skips
             # the guards after it.
             bt.log.warning(f"[GUARD] {guard.__name__} failed: {exc}")
+            failed.append(guard.__name__)
             continue
         if corrected is not None:
             ctx.handled_by = guard.__name__
-            return corrected
-    return ctx.reply
+            result = corrected
+            break
+    _note_outcome(ctx, result, failed)
+    return result
+
+
+def _note_outcome(ctx: ReplyContext, result: str, failed: List[str]) -> None:
+    """Say which guard decided the reply, and keep a count of it.
+
+    Which guards ever fire was invisible: one in seven replies was rewritten
+    and nothing said by what, so a guard that never fires could not be told
+    from one that fires daily. The [GUARDS] line says it per turn;
+    data/logs/guards.jsonl keeps every turn, fired or not, for
+    scripts/guard_report.py (2026-12-15).
+    """
+    changed = result != ctx.reply
+    if ctx.handled_by:
+        print(f"   [GUARDS] {ctx.handled_by} "
+              + ("rewrote the reply" if changed else "matched, reply kept"))
+    record_event("guards", {
+        "robot": ctx.robot,
+        "guard": ctx.handled_by or None,
+        "changed": changed,
+        "failed": failed or None,
+        "again": bool(ctx.answered_again) or None,
+    })
 
 
 def guard_denied_recall(ctx) -> Optional[str]:

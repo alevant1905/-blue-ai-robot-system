@@ -107,7 +107,35 @@ def install_console_log(log_dir: Optional[str] = None) -> str:
                                            "%(asctime)s %(message)s"))
         _installed["console"] = path
         _installed["swallowed"] = swallowed_log
+        _installed["dir"] = folder
         return path
+
+
+EVENT_MAX_BYTES = 20 * 1024 * 1024
+
+
+def record_event(stream: str, fields: Dict[str, object]) -> None:
+    """Append one JSON line to data/logs/<stream>.jsonl, once the logs are on.
+
+    For counting things over weeks (which reply guards fire, for one), where
+    a line in blue.log would be lost among everything else. Past 20 MB the
+    file is moved to <stream>.jsonl.1 and a new one started. Never raises.
+    """
+    try:
+        import json
+        folder = _installed.get("dir")
+        if not folder or not stream.replace("_", "").isalnum():
+            return
+        path = os.path.join(str(folder), f"{stream}.jsonl")
+        line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields},
+                          ensure_ascii=False, default=str)
+        with _lock:
+            if os.path.exists(path) and os.path.getsize(path) > EVENT_MAX_BYTES:
+                os.replace(path, path + ".1")
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+    except Exception:
+        return
 
 
 def enable_crash_log(log_dir: Optional[str] = None) -> str:
