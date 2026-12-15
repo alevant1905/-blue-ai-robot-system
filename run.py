@@ -149,6 +149,43 @@ def check_services(server):
         print(f"   ❌ Robots: {e}")
 
 
+BACKUP_STATUS_FILE = os.path.join(script_dir, "data", "last_backup.json")
+
+
+def backup_status_line(status_file=None, now=None) -> str:
+    """One line on the last nightly backup of Blue's memory.
+
+    The backup runs from Task Scheduler, where nobody sees it fail, so this is
+    the place it gets seen: an old date means the task stopped running, a
+    problem means the last copy may not be one to rely on.
+    """
+    import json
+    from datetime import datetime
+
+    path = status_file or BACKUP_STATUS_FILE
+    try:
+        with open(path, encoding="utf-8") as fh:
+            status = json.load(fh)
+        when = datetime.fromisoformat(status["finished_at"])
+    except FileNotFoundError:
+        return "   ⚠️  Backups: none yet (python scripts/backup_blue.py)"
+    except Exception as e:
+        return f"   ❌ Backups: the last result can't be read ({e})"
+    if not status.get("ok"):
+        trouble = list(status.get("problems") or []) + [
+            f"{d.get('path')}: {d.get('error')}" for d in status.get("destinations") or []
+            if not d.get("ok")]
+        return (f"   ❌ Backups: the last one ({when:%Y-%m-%d %H:%M}) had a problem: "
+                + (trouble[0] if trouble else "see data/logs/backup.log"))
+    days = ((now or datetime.now()) - when).days
+    if days >= 2:
+        return (f"   ⚠️  Backups: the last one is {days} days old ({when:%Y-%m-%d}); "
+                "is the nightly task still running?")
+    places = len(status.get("destinations") or [])
+    return (f"   ✅ Backups: last one {when:%Y-%m-%d %H:%M}, "
+            f"in {places} place{'s' if places != 1 else ''}")
+
+
 def print_usage():
     print("\n" + "=" * 60)
     print("📖 Usage Examples:")
@@ -169,6 +206,7 @@ def run_server():
     import bluetools
 
     check_services(bluetools)
+    print(backup_status_line())
     print_usage()
 
     # Start the proactive heartbeat (reminder emails + alert queue).

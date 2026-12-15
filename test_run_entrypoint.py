@@ -90,6 +90,7 @@ def test_run_server_reports_then_serves(monkeypatch, capsys):
     served = []
     started = []
     monkeypatch.setattr(run, "check_services", lambda server: print("REPORT"))
+    monkeypatch.setattr(run, "backup_status_line", lambda: "BACKUPS")
     monkeypatch.setattr(run, "serve_app",
                         lambda app, host, port: served.append((app, host, port)))
     fake_proactive = types.SimpleNamespace(start=lambda: started.append(True))
@@ -101,7 +102,9 @@ def test_run_server_reports_then_serves(monkeypatch, capsys):
 
     assert served == [(bt.app, "127.0.0.1", 5999)]
     assert started == [True]
-    assert "REPORT" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "REPORT" in out
+    assert "BACKUPS" in out
 
 
 @pytest.mark.parametrize("name", [

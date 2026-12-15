@@ -54,6 +54,15 @@ Open **`/panel`** for one human-led conversation with Blue, Hexia, and Casper. C
 - **Per-robot continuity** — Blue, Hexia, and Casper each carry an auditable episode journal, bounded attentional state, ordered reflection, and a persistent self-revising workspace (the j-space). Owner consoles with correction/deletion/reset controls live at `/continuity/blue`, `/continuity/hexia`, and `/continuity/casper`.
 - **Comedic Banter** — give all three robots one topic and they rotate through a collaborative comedy set, heightening one another's jokes and landing callbacks with their own voices and physical expressions.
 
+### 💾 Backups
+
+`scripts/backup_blue.py` saves the robots' memory into one zip: every database under `data/` (copied safely while the server runs, then integrity-checked), the profiles and settings, the face reference photos and the library index. Secrets, ChromaDB (it can be rebuilt), the documents and camera captures are left out.
+
+- **Where:** the folders listed in `data/backup_config.json`, each with its own retention (newest per day for N days, first of each month for M months). A run that finds a damaged database or file deletes no older backups.
+- **When:** a Windows scheduled task, "Blue nightly memory backup", runs it at 3:30 every night, or as soon as the PC is next on.
+- **Did it work?** `python run.py` prints the last backup's date at start-up and warns when it is old or had a problem; details are in `data/last_backup.json` and `data/logs/backup.log`.
+- **Restore** (with Blue stopped): `python scripts/backup_blue.py --verify <zip>`, unzip, and copy the files back to the same paths. `--list` shows what is kept where.
+
 ### 🖥️ Web interfaces
 
 All reachable from the home hub at `http://localhost:5000/`:
