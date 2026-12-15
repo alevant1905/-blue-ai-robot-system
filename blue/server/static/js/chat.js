@@ -434,6 +434,7 @@
         let SERVER_VOICE_STATUS = 'loading';
         let _neuralAudio = (typeof Audio !== 'undefined') ? new Audio() : null;
         let _neuralAbort = null, _neuralObjectUrl = '', _neuralGeneration = 0;
+        let _neuralLipsOn = false;   // a neural reply has the head's lips going
         const micBtn = document.getElementById('micBtn');
         const speakBtn = document.getElementById('speakBtn');
 
@@ -474,6 +475,16 @@
             if (_neuralObjectUrl) {
                 try { URL.revokeObjectURL(_neuralObjectUrl); } catch (e) {}
                 _neuralObjectUrl = '';
+            }
+            // A reply cut off here (talked over, "stop", speech turned off)
+            // never reaches finishNeural, which is what stops the lips, so
+            // they played out the old schedule and then flapped for up to
+            // 90 s more with nobody talking.
+            if (_neuralLipsOn) {
+                _neuralLipsOn = false;
+                if (!isVilda && !localHeadLipStop(ROBOT.head)) {
+                    try { fetch('/head/' + ROBOT.head + '/lip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"on":false}' }); } catch (e) {}
+                }
             }
         }
 
@@ -780,6 +791,7 @@
                     bargeInRecogStop();
                     setFaceState('');
                     revertEyes();
+                    _neuralLipsOn = false;
                     if (!isVilda && !localHeadLipStop(ROBOT.head)) {
                         try { fetch('/head/' + ROBOT.head + '/lip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"on":false}' }); } catch (e) {}
                     }
@@ -823,6 +835,7 @@
                         }
                         if (!isVilda) {
                             const frames = buildLipFrames(text, rate);
+                            _neuralLipsOn = true;
                             if (!localHeadLip(ROBOT.head, frames)) {
                                 try { fetch('/head/' + ROBOT.head + '/lip-seq', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ frames: frames }) }); } catch (e) {}
                             }

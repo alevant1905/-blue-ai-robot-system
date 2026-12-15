@@ -256,6 +256,21 @@ class OhbotSerialDriver {
     var absPos=Math.trunc((_MOTOR_MAX[m]-_MOTOR_MIN[m])/10*pos + _MOTOR_MIN[m]);
     var s=25*spd; var sstr=(s===Math.trunc(s))?(s+'.0'):String(s);
     this._write('m0'+m+','+absPos+','+sstr+'\\n');
+    if(m===TOPLIP||m===BOTTOMLIP) this._armLipRest();
+  }
+  // Mirror of blue/head.py _lips_rest_watch: once the mouth has been still for
+  // 2 s with no talking under way, switch the lip servos off. A lip resting on
+  // a stop otherwise strains there non-stop and shakes the head (Blue,
+  // 2026-12-15); the next move re-attaches it.
+  _armLipRest(){
+    var self=this;
+    if(this._lipRestTimer) clearTimeout(this._lipRestTimer);
+    this._lipRestTimer=setTimeout(function rest(){
+      if(self.closed) return;
+      if(self.lipActive){ self._lipRestTimer=setTimeout(rest, 2000); return; }
+      self._lipRestTimer=null;
+      self._write('d0'+TOPLIP+'\\n'); self._write('d0'+BOTTOMLIP+'\\n');
+    }, 2000);
   }
   eyeColour(r,g,b){
     // The eye LEDs read channels in G,R,B order (red requests lit the eyes

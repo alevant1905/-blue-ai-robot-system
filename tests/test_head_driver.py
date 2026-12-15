@@ -6,6 +6,7 @@ tmp_path. Nothing here opens a port or moves a real head.
 """
 
 import json
+import threading
 import time as _time
 
 import pytest
@@ -311,3 +312,44 @@ def test_stopping_mid_flap_always_leaves_the_mouth_closed(board, tmp_path, monke
         h.lip_stop()
         assert board.last(TOPLIP) == h.center(TOPLIP), pause
         assert board.last(BOTTOMLIP) == h.center(BOTTOMLIP), pause
+
+
+def _eventually(check, within=2.0):
+    """Poll `check` for up to `within` seconds (time.sleep is a no-op here)."""
+    end, pause = _time.monotonic() + within, threading.Event()
+    while _time.monotonic() < end:
+        if check():
+            return True
+        pause.wait(0.01)
+    return bool(check())
+
+
+def test_the_lips_are_switched_off_once_the_mouth_is_still(board, tmp_path, monkeypatch):
+    """Blue's top lip rested on the mouth's centre stop, and its powered servo
+    strained there for minutes after he stopped talking, shaking the whole
+    head, through a restart, until the lips were detached (2026-12-15)."""
+    monkeypatch.setattr(head, "_LIP_REST_RELAX_SEC", 0.05)
+    h = make("blue", tmp_path, monkeypatch)            # startup parks the lips
+    assert _eventually(lambda: board.detached[-2:] == [TOPLIP, BOTTOMLIP])
+    assert not {HEADNOD, HEADTURN, EYETURN, LIDBLINK} & set(board.detached)
+
+    board.detached.clear()
+    h._lip_active = True                               # talking: keep them powered
+    h._set_mouth(0.8)
+    assert not _eventually(lambda: board.detached, within=0.3)
+    h.lip_stop()                                       # the voice ended
+    assert board.last(TOPLIP) == h.center(TOPLIP)
+    assert _eventually(lambda: board.detached[-2:] == [TOPLIP, BOTTOMLIP])
+
+    board.detached.clear()
+    h._move_internal(HEADNOD, 6.0)                     # a nod leaves the lips alone
+    assert not _eventually(lambda: board.detached, within=0.3)
+
+
+def test_casper_keeps_holding_his_jaw(board, tmp_path, monkeypatch):
+    """Nobody has checked whether Casper's jaw hangs open with its servo off."""
+    monkeypatch.setattr(head, "_LIP_REST_RELAX_SEC", 0.05)
+    h = head.PicohHead("pico", str(tmp_path / "pico_calibration.json"))
+    h._ohbot, h._available = board, True
+    assert h._move_internal(BOTTOMLIP, 5.0)
+    assert not _eventually(lambda: board.detached, within=0.3)

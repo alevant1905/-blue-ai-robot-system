@@ -303,6 +303,11 @@ _LIP_BOTTOM_RANGE = 3.0
 _LIP_SOFT_MIN = 0.25
 _LIP_SOFT_MAX = 9.75
 
+# Seconds the mouth must sit still, with no talking under way, before the lip
+# servos are switched off (RobotHead._lips_rest_watch). Long enough for a
+# slow park (speed 3) to arrive first.
+_LIP_REST_RELAX_SEC = 2.0
+
 # Servo speed (1-10) for the talking flap. Fast (10) by default; a head whose
 # servo power can't sustain the flap current browns out and stalls mid-flap, so
 # this is per-head — turning it down eases each move so peak current stays under
@@ -330,6 +335,8 @@ _IDLE_RECIPES = [
 
 class RobotHead:
     driver = "ohbot"
+    # Switch the lip servos off whenever the mouth is at rest (_lips_rest_watch).
+    relax_lips_at_rest = True
     supported_motors = ALL_MOTORS
     factory_centers = dict(_DEFAULT_CENTERS)
     supported_actions = (
@@ -391,6 +398,9 @@ class RobotHead:
         self._lip_active = False
         self._lip_thread = None
         self._lip_token = 0         # bumped on every new lip action; stale loops stop
+        self._lip_moved_at = 0.0    # last time a lip servo was driven
+        self._lip_rest_lock = threading.Lock()
+        self._lip_rest_watching = False
 
         self._auto_thread = None
         self._auto_stop = False
@@ -808,10 +818,54 @@ class RobotHead:
                 self._force_reattach(int(motor))   # survive a board that drops servos
                 self._ohbot.move(int(motor), pos_c, _clip(speed, 1.0, 10.0))
             self._last_pos[int(motor)] = float(pos_c)
+            if int(motor) in (TOPLIP, BOTTOMLIP):
+                self._note_lip_move()
             return True
         except Exception as e:
             _log(f"[{self.name}] move({motor},{pos},{speed}) error: {e!r}")
             return False
+
+    def _note_lip_move(self) -> None:
+        """A lip servo was just driven: make sure the rest watch is running."""
+        self._lip_moved_at = time.time()
+        if not self.relax_lips_at_rest:
+            return
+        with self._lip_rest_lock:
+            if self._lip_rest_watching:
+                return
+            self._lip_rest_watching = True
+        threading.Thread(target=self._lips_rest_watch,
+                         name=f"{self.name}-lip-rest", daemon=True).start()
+
+    def _lips_rest_watch(self) -> None:
+        """Switch the lip servos off once the mouth has been still for
+        _LIP_REST_RELAX_SEC with no talking under way.
+
+        A lip at rest stays powered, holding its position. Where that rest
+        presses on a mechanical stop (Blue's top lip, calibrated to 3.5, under
+        the mouth's centre stop), the servo strains against it for as long as
+        it is powered: it shakes, draws enough current to make the other
+        servos twitch, and on 2026-12-15 kept Blue moving "as if talking" for
+        minutes after he went quiet. A restart didn't help, because startup
+        parks the lips at rest too; only detaching the lips stopped it. With
+        the servos off the mouth stays where it is, and the next lip move
+        re-attaches them (_force_reattach), so holding them gains nothing.
+        Waits on an Event rather than time.sleep."""
+        pause = threading.Event()
+        while True:
+            still_for = time.time() - self._lip_moved_at
+            if self._lip_active or still_for < _LIP_REST_RELAX_SEC:
+                pause.wait(max(0.05, _LIP_REST_RELAX_SEC - still_for))
+                continue
+            settled_at = self._lip_moved_at
+            for m in (TOPLIP, BOTTOMLIP):
+                if m in self.supported_motors:
+                    self._detach_motor(m)
+            with self._lip_rest_lock:
+                if self._lip_moved_at == settled_at:
+                    self._lip_rest_watching = False
+                    return
+            # A lip moved while they were being switched off: watch again.
 
     def current_pose(self):
         """Snapshot of the last commanded position per motor."""
@@ -1266,6 +1320,9 @@ class PicohHead(RobotHead):
     """
 
     driver = "picoh"
+    # Casper's jaw keeps holding at rest: nobody has yet checked whether it
+    # hangs open with its servo off, as Blue's mouth does not.
+    relax_lips_at_rest = False
     supported_motors = (HEADNOD, HEADTURN, EYETURN, LIDBLINK, BOTTOMLIP, EYETILT)
     factory_centers = {**_DEFAULT_CENTERS, LIDBLINK: 10.0}
     supported_actions = (
