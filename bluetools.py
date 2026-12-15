@@ -8281,7 +8281,13 @@ def evolve_self_profile(robot="blue") -> dict:
             f"self-profile and a digest of {poss} recent experiences (what {subj} "
             f"knows, {poss} days with Alex and the family, and what {subj}'s been "
             f"reading). Produce an UPDATED first-person self-profile for {name} "
-            f"(400-700 words) that BUILDS ON the current one — keep what's still "
+            # It asked for 400-700 words until 2026-12-15, but the chat reads
+            # only the first _PROFILE_NOTE_MAX characters (_profile_excerpt):
+            # every evolution came out two to three times that long, and the
+            # part that survived was the manifesto-like opening.
+            f"(at most {_PROFILE_NOTE_MAX} characters, about 200 words: the "
+            f"chat reads no more than that, so anything longer is cut off) "
+            f"that BUILDS ON the current one — keep what's still "
             f"true, and let it grow with what {subj}'s lived and been thinking "
             f"about. Cover: who {subj} is and {poss} relationship to Alex and the "
             f"family; {poss} values and temperament; {poss} interests and how "

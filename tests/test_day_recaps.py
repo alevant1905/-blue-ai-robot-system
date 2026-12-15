@@ -493,3 +493,66 @@ def test_another_robots_day_is_not_this_ones(memory):
     day = _class_day(memory)
     question = f"what did we talk about on {day.strftime('%B')} {day.day}"
     assert memory._build_asked_day_block(question, robot="hexia") == ""
+
+
+# ---- recaps in the old wording (12-15) ----------------------------------------
+
+OLD_WORDING = ("The user asked the assistant about the second DH399 lab, and the "
+               "assistant suggested each group build one small agent.")
+
+
+def _store_old_recap(memory, day, text=OLD_WORDING):
+    conn = memory._conn()
+    conn.execute("INSERT INTO session_summaries (session_id, summary, topics, created_at) "
+                 "VALUES (?, ?, ?, ?)", (day, text, "DH399", "2026-10-02T23:00:00"))
+    conn.commit()
+    conn.close()
+    memory._store_memory(mem_type="session", subject=f"conversation on {day}",
+                         content=f"{text} (topics: DH399)", source="session_summary",
+                         importance=0.6)
+
+
+def test_a_recap_in_the_old_wording_is_written_again_with_names(memory, model):
+    """129 of 146 stored days, 2026-12-15."""
+    _seed(memory, LAB_DAY)
+    _store_old_recap(memory, _day(3))
+
+    assert memory.summarize_previous_sessions() == 1
+
+    assert _recap(memory, _day(3))[0] == "Alex and Blue planned the DH399 lab."
+    assert _session_memories(memory, _day(3)) == [
+        "Alex and Blue planned the DH399 lab. (topics: DH399, lab)"]
+    assert memory._unsummarized_session_date() is None
+
+
+def test_an_old_recap_stays_while_the_model_is_down(memory, model):
+    _seed(memory, LAB_DAY)
+    _store_old_recap(memory, _day(3))
+    model.reply = None
+
+    memory.summarize_previous_sessions()
+
+    assert _recap(memory, _day(3))[0] == OLD_WORDING
+    assert _session_memories(memory, _day(3)) == [f"{OLD_WORDING} (topics: DH399)"]
+    # Tried once this run, as a stand-in is.
+    assert memory._unsummarized_session_date() is None
+
+
+def test_an_old_greeting_recap_goes_with_its_memory(memory, model):
+    """"The assistant greeted the user, Alex." was the whole of 10-18."""
+    _seed(memory, [(_at(3, 9, 0), "user", "hi"),
+                   (_at(3, 9, 0), "assistant", "Hey. Good to see you.")])
+    _store_old_recap(memory, _day(3), "The assistant greeted the user, Alex.")
+
+    assert memory.summarize_previous_sessions() == 1
+
+    assert model.prompts == []
+    assert _recap(memory, _day(3)) == ("", "")
+    assert _session_memories(memory, _day(3)) == []
+
+
+def test_missing_days_and_stand_ins_come_before_old_wording(memory, model):
+    _seed(memory, LAB_DAY + [(_at(5, 9, 0), "user",
+                              "lets plan the second lab for dh399, the one on agents")])
+    _store_old_recap(memory, _day(5))
+    assert memory._unsummarized_session_date() == _day(3)      # no recap at all

@@ -3406,6 +3406,8 @@ class EnhancedMemorySystem:
     DAY_MIN_USER_WORDS = 8
     _ROBOT_NAMES = {"blue": "Blue", "hexia": "Hexia", "pico": "Casper",
                     "bluej": "Blue"}
+    # How recaps were worded before 2026-11-16 (_unsummarized_session_date).
+    _OLD_RECAP_WORDING_RE = re.compile(r"\bthe (?:user|assistant)\b", re.I)
 
     def _fallback_summary(self, transcript: str) -> Tuple[str, str]:
         """Deterministic recap used when the LLM summary call is unavailable —
@@ -3581,6 +3583,11 @@ class EnhancedMemorySystem:
             self._index_session_memory(session_date, summary, topics,
                                        replace=True)
             print(f"   [MEM-SESSION] Summarized {session_date}: {summary[:60]}")
+        elif not summary and kept:
+            # Written again, the day turns out to have been a greeting and no
+            # more ("The assistant greeted the user, Alex."): its old recap's
+            # memory goes too, or it keeps coming back as a day remembered.
+            self._drop_session_memories(f"conversation on {session_date}", keep="")
         return True
 
     def _index_session_memory(self, session_date: str, summary: str,
@@ -3696,11 +3703,23 @@ class EnhancedMemorySystem:
                 "ORDER BY session_id DESC",
                 (self.FALLBACK_SUMMARY_PREFIX + "%", today.isoformat()),
             ).fetchall()
+            # Last, recaps the model wrote before 2026-11-16 in "the user" /
+            # "the assistant" wording: 129 of 146 days. They came back to Blue
+            # as memories of his own day in those words. Rewritten on the
+            # same terms as a stand-in - once a run, one a turn, only when
+            # the model answers (a stand-in never replaces them).
+            old_wording = [
+                r["session_id"] for r in conn.execute(
+                    "SELECT session_id, summary FROM session_summaries "
+                    "WHERE (summary LIKE '%the user%' OR summary LIKE "
+                    "'%the assistant%') AND session_id < ? "
+                    "ORDER BY session_id DESC", (today.isoformat(),)).fetchall()
+                if self._OLD_RECAP_WORDING_RE.search(r["summary"] or "")]
             conn.close()
             tried = self.__dict__.setdefault("_stand_ins_tried", set())
-            for r in stand_ins:
-                if r["session_id"] not in tried:
-                    return r["session_id"]
+            for day in [r["session_id"] for r in stand_ins] + old_wording:
+                if day not in tried:
+                    return day
             return None
         except Exception:
             return None
