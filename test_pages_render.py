@@ -118,6 +118,18 @@ def test_the_pages_inline_script_parses(client, path, tmp_path):
         _node_check(source, f"{path} script #{checked}", tmp_path)
 
 
+@pytest.mark.parametrize("path", [p for p, _ in PAGES])
+def test_no_python_escape_slipped_a_control_character_into_the_page(client, path):
+    """The pages are Python strings, so a JS regex written /\\bword\\b/ in
+    them reaches the browser as backspace characters: it still parses, and
+    never matches. The deep-dive duet's "executing" switch was dead that way
+    from 2026-07-09 to 2026-12-15. Write \\\\b and \\\\d in a page."""
+    body = _get(client, path).get_data(as_text=True)
+    found = sorted({repr(ch) for ch in body
+                    if ord(ch) < 32 and ch not in "\n\r\t"})
+    assert not found, f"{path} carries control characters {found}"
+
+
 @pytest.mark.skipif(NODE is None, reason="Node is not installed")
 @pytest.mark.parametrize("path", SCRIPTS)
 def test_the_shared_script_parses(client, path, tmp_path):

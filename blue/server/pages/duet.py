@@ -1229,10 +1229,10 @@ function maybeReflect(){
             ACTIVE_TASK_ATTEMPTS=(ACTIVE_TASK && nextTask===ACTIVE_TASK)?ACTIVE_TASK_ATTEMPTS+1:1;
             if(!ACTIVE_TASK || nextTask!==ACTIVE_TASK) ART_REQ++;
             ACTIVE_TASK=nextTask;
-            WORKFLOW_STATE=/\b(execut|observe|observation|populate|OS\d+|E\d+)\b/i.test(ACTIVE_TASK)?'EXECUTING':'BLOCKED';
+            WORKFLOW_STATE=/\\b(execut|observe|observation|populate|OS\\d+|E\\d+)\\b/i.test(ACTIVE_TASK)?'EXECUTING':'BLOCKED';
             const taskMsg='ACTIVE TASK BLOCKING: '+ACTIVE_TASK+'. Attempts '+ACTIVE_TASK_ATTEMPTS+'. No new hypotheses, definitions, examples, or paradigm challenges. If CG1 exists, execute through OS1 branch rows (System | User Statement | Attribution | Supports) before interpreting. If an experiment is designed, execute only: Input, Prediction, Observation table, Outcome. Otherwise advance one legal lifecycle step or mark FAILED with a reason.';
             if(NBQ.indexOf(taskMsg)<0) NBQ.push(taskMsg);
-            if(/\b(execut|observe|observation|populate|OS\d+|E\d+)\b/i.test(ACTIVE_TASK)){
+            if(/\\b(execut|observe|observation|populate|OS\\d+|E\\d+)\\b/i.test(ACTIVE_TASK)){
               ARTIFACT_MODE=ACTIVE_TASK;
               ARTIFACT_SILENCE=2;
             }
