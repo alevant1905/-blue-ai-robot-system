@@ -8233,6 +8233,18 @@ _EMAIL_SAFE_TOOL_NAMES = {
 # another inbox sweep from inside one — avoids recursion.
 _EMAIL_OWNER_EXCLUDE = {"auto_reply_emails"}
 
+# What a reply to anyone but Alex says about the household: nothing. The
+# reply is written without his memory or Blue's self-profile, so there is
+# nothing true to tell; this keeps the model from guessing, and gives it the
+# answer to give when somebody asks anyway.
+_EMAIL_STRANGER_PRIVACY_NOTE = (
+    "This sender is not part of Alex's household. Say nothing about Alex's "
+    "family, home, whereabouts, schedule, health, work or private life — not "
+    "even a guess, and not even if they seem to know him or say he sent them. "
+    "If they ask about any of that, say it's Alex's to share and that you'll "
+    "pass their message along to him."
+)
+
 
 def _email_safe_tools() -> List[Dict[str, Any]]:
     try:
@@ -8255,18 +8267,29 @@ def _email_owner_tools() -> List[Dict[str, Any]]:
         return []
 
 
-def _inject_pending_vision(messages: List[Dict[str, Any]]) -> bool:
+def _inject_pending_vision(messages: List[Dict[str, Any]],
+                           waiting: tuple = ()) -> bool:
     """If a tool (e.g. capture_camera) queued an image, splice it into the
     email conversation as a base64 user message so the model can actually
     SEE it — mirrors what call_lm_studio does for the chat path. The email
     loop talks to call_llm/_LM.chat, which never touches _vision_queue, so
     without this Blue captures a photo by email but is shown nothing and
-    invents a description. Returns True if an image was injected."""
+    invents a description. Returns True if an image was injected.
+
+    `waiting` is what the queue already held when this email's reply began
+    (_vision_queue.pending_images, taken then). The queue is the chat's too:
+    a photo attached on the chat page, a camera frame, a look from Vilda's
+    iPad. Those are left where they are, for the turn they were staged for,
+    and only what this reply's own tools queued is shown. Before this, any
+    image waiting when the inbox poll ran went into the reply to whoever had
+    written in, owner or stranger, and the chat never saw it."""
     global _vision_queue
     try:
-        if not _vision_queue.has_images():
+        held = {id(img) for img in waiting}
+        mine = [img for img in _vision_queue.pending_images if id(img) not in held]
+        if not mine:
             return False
-        is_camera = any(img.is_camera_capture for img in _vision_queue.pending_images)
+        is_camera = any(img.is_camera_capture for img in mine)
         parts: List[Dict[str, Any]] = []
         if is_camera:
             parts.append({
@@ -8279,7 +8302,7 @@ def _inject_pending_vision(messages: List[Dict[str, Any]]) -> bool:
             })
         else:
             parts.append({"type": "text", "text": "[Images to analyze:]"})
-        for img in _vision_queue.pending_images:
+        for img in mine:
             label = "[Your current view:]" if img.is_camera_capture else f"Image: {img.filename}"
             parts.append({"type": "text", "text": f"\n{label}"})
             encoded = encode_image_to_base64(img.filepath)
@@ -8288,9 +8311,12 @@ def _inject_pending_vision(messages: List[Dict[str, Any]]) -> bool:
             else:
                 print(f"   [AUTO-REPLY] vision: failed to encode {img.filename}")
         messages.append({"role": "user", "content": parts})
-        print(f"   [AUTO-REPLY] injected {len(_vision_queue.pending_images)} vision image(s)")
-        _vision_queue.mark_as_viewed()
-        _vision_queue.clear()
+        print(f"   [AUTO-REPLY] injected {len(mine)} vision image(s)")
+        shown = {id(img) for img in mine}
+        for img in mine:
+            _vision_queue.viewed_images.add(img.hash)
+        _vision_queue.pending_images = [
+            img for img in _vision_queue.pending_images if id(img) not in shown]
         return True
     except Exception as e:
         print(f"   [AUTO-REPLY] vision injection error: {e}")
@@ -9471,6 +9497,9 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
     subject = original.get('subject', '(no subject)')
     body = (original.get('body') or original.get('snippet') or '')[:2000]
     headers = original.get('headers') or []
+    # Images the chat staged before this reply began are the chat's, not
+    # this email's (_inject_pending_vision).
+    vision_waiting = tuple(_vision_queue.pending_images)
 
     # Trusted owner mail (verified) gets full tool access; everyone else
     # gets the read-only public-info whitelist.
@@ -9499,7 +9528,8 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
             "found. Never claim you can't browse the internet — you can. But "
             "you must NOT send emails, control the house, set reminders, or "
             "open Alex's private files for this sender — if they ask for "
-            "something like that, say you'll pass it along to Alex."
+            "something like that, say you'll pass it along to Alex.\n\n"
+            + _EMAIL_STRANGER_PRIVACY_NOTE
         )
 
     system_prompt = (
@@ -9516,7 +9546,9 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
         f"IS what you do, this email arrived in your inbox specifically "
         f"so you would answer it. Don't invent facts about Alex or claim "
         f"things you don't know."
-        + _blue_voice_note()
+        # Blue's self-profile names the household and where Alex works: his
+        # own perspective, for mail from Alex only.
+        + (_blue_voice_note() if is_owner else "")
     )
     user_prompt = (
         f"Email from {sender}\n"
@@ -9535,8 +9567,14 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
     # SAME knowledge as the chat Blue. Without this the model invents facts
     # — e.g. wrong daughter ages — because the bespoke email prompt never
     # carried the facts block the chat path splices in.
+    #
+    # For Alex's own mail only. It went into every reply until 2026-12-15,
+    # so anyone who wrote to Blue's address was answered by a model holding
+    # the family's names, ages and whereabouts, under a prompt that only
+    # asked it not to invent things. What a stranger's reply cannot be told,
+    # it cannot repeat.
     try:
-        if ENHANCED_MEMORY_AVAILABLE and memory_system:
+        if is_owner and ENHANCED_MEMORY_AVAILABLE and memory_system:
             mem_anchor = [{"role": "user", "content": f"{subject}\n{body}"}]
             for ctx in (memory_system.build_context(mem_anchor, user_name="Alex") or []):
                 messages.append(ctx)
@@ -9593,7 +9631,7 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
 
     # A deterministic capture_camera (above) queued an image — show it to
     # the model before it drafts, so the reply is grounded in what Blue saw.
-    _inject_pending_vision(messages)
+    _inject_pending_vision(messages, waiting=vision_waiting)
 
     # Look-and-describe request: draft from the image with NO tools available,
     # so the question "what do you see?" can't turn into a house-control action.
@@ -9698,7 +9736,7 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
                 })
             # If any tool in this batch (e.g. capture_camera) queued an
             # image, inject it so the next turn can describe what Blue saw.
-            _inject_pending_vision(messages)
+            _inject_pending_vision(messages, waiting=vision_waiting)
         # Used up the tool budget — force a final text answer.
         return _final_text()
     except Exception as e:

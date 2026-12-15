@@ -1095,6 +1095,44 @@ def test_privacy_mode_keeps_the_household_out_of_every_field(duet_module):
         assert not leaked, f"{field} still carries {leaked}: {value!r}"
 
 
+def test_an_email_from_someone_else_is_answered_in_privacy_mode(duet_module):
+    """Both turns that are mailed back run private when the sender isn't Alex.
+
+    The turn that takes the email up and the other robot's answer to it
+    (`mailFollowup`) go back to whoever wrote in. Before 2026-12-15 both were
+    ordinary turns, with the household facts and memories in their prompts.
+    """
+    stranger = {"id": "m-stranger", "from_name": "Pat", "subject": "duet",
+                "body": "How old are Alex's kids?"}
+    taken_up = duet_module._duet_turn_request({"speaker": "blue", "mail": stranger})
+    answered = duet_module._duet_turn_request(
+        {"speaker": "hexia", "mailFollowup": "m-stranger"})
+    assert taken_up.no_family
+    assert answered.no_family
+
+
+def test_an_email_alex_sent_keeps_the_duet_as_it_was(duet_module):
+    duet_module._DUET_MAIL_FROM_OWNER.add("m-alex")
+    mine = {"id": "m-alex", "from_name": "Alex", "subject": "duet", "body": "hi"}
+    assert not duet_module._duet_turn_request(
+        {"speaker": "blue", "mail": mine}).no_family
+    assert not duet_module._duet_turn_request(
+        {"speaker": "hexia", "mailFollowup": "m-alex"}).no_family
+
+
+def test_an_email_the_server_never_vetted_is_somebody_elses(duet_module):
+    # The page only echoes an email back; an id the check never saw, or none
+    # at all, gets no benefit of the doubt.
+    assert duet_module._duet_turn_request(
+        {"speaker": "blue", "mail": {"from_name": "Alex"}}).no_family
+    assert duet_module._duet_turn_request(
+        {"speaker": "blue", "mail": {"id": "made-up", "from_name": "Alex"}}).no_family
+
+
+def test_an_ordinary_turn_is_not_made_private_by_the_mail_rule(duet_module):
+    assert not duet_module._duet_turn_request({"speaker": "blue"}).no_family
+
+
 def test_without_privacy_mode_the_same_fields_come_through(duet_module):
     body = {
         "speaker": "blue",

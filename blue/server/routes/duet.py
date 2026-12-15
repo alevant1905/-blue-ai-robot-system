@@ -256,6 +256,31 @@ def _duet_family_ref(text: str) -> bool:
     return bool(text and _DUET_FAMILY_REF_RE.search(text))
 
 
+# Ids of the duet emails /duet/mail/check found to be genuinely from Alex
+# (bt._email_sender_is_owner: his address AND Gmail's stamp for its domain).
+# Kept here, by the server, because the page only echoes an email back and
+# could echo anything. An id that is not in it is somebody else's.
+_DUET_MAIL_FROM_OWNER: set = set()
+
+
+def _duet_mail_is_private(mail, followup_id=None) -> bool:
+    """True when this turn's words will be mailed to someone outside the house.
+
+    A turn that takes up an email, or answers the turn that did
+    (`followup_id`), is sent back to whoever wrote it, so for anyone but Alex
+    it runs in privacy mode: no family facts, memories or household persona
+    in its prompt, and nothing about the family in what it says. Before
+    2026-12-15 both turns were ordinary ones, holding the household facts
+    and the memories relevant to whatever the email asked.
+    """
+    ids = [str(x).strip() for x in (
+        (mail or {}).get('id') if isinstance(mail, dict) else None,
+        followup_id) if x and str(x).strip()]
+    if not (isinstance(mail, dict) and mail) and not ids:
+        return False
+    return not any(i in _DUET_MAIL_FROM_OWNER for i in ids)
+
+
 def _duet_redact_private(text: str) -> str:
     """Remove private spans without destroying the inquiry ledger around them."""
     return _DUET_FAMILY_REF_RE.sub("[private detail omitted]", text or "")
@@ -4806,7 +4831,11 @@ def _duet_turn_request(d: dict) -> _DuetTurnRequest:
     # half a breath, land examples in student life, sometimes address the room.
     classroom = bool(d.get('classroom'))
     # Privacy mode: keep Alex's family/household details out of the spoken duet.
-    no_family = bool(d.get('noFamily'))
+    # Mail from anyone but Alex turns it on by itself for the two turns that
+    # are mailed back to the sender: the one that takes the email up, and the
+    # other robot's answer after it (`mailFollowup`, the email's id).
+    no_family = bool(d.get('noFamily')) or _duet_mail_is_private(
+        mail, d.get('mailFollowup'))
     if no_family and _duet_family_ref(direction):
         direction = _duet_redact_private(direction)
     if no_family and _duet_family_ref(mail_from):
@@ -5385,6 +5414,8 @@ def register(app):
                     continue
                 body = bt._duet_mail_plain_body(msg.get('payload') or {}) or msg.get('snippet', '')
                 body = body.replace('\r\n', '\n').strip()[:1200]
+                if bt._email_sender_is_owner(headers, sender):
+                    _DUET_MAIL_FROM_OWNER.add(mid)
                 m = re.search(r'<(.+?)>', sender)
                 from_email = m.group(1) if m else sender.strip()
                 from_name = re.sub(r'\s*<.*$', '', sender).strip().strip('"') or from_email
