@@ -1,0 +1,48 @@
+#!/bin/sh
+# Blue's pre-push check: the whole test suite runs before anything reaches
+# GitHub, and a failure stops the push.
+#
+# Installed by `python scripts/install_git_hooks.py` (it points git's
+# core.hooksPath at this folder). Pushes that only delete a branch or a tag
+# skip the tests, since they send no code.
+#
+# BLUE_PYTHON picks the interpreter; otherwise python, then py.
+
+zero=0000000000000000000000000000000000000000
+sends_code=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [ "$local_sha" != "$zero" ] && [ -n "$local_sha" ]; then
+        case "$local_ref" in
+            refs/tags/*) ;;
+            *) sends_code=1 ;;
+        esac
+    fi
+done
+if [ "$sends_code" = "0" ]; then
+    exit 0
+fi
+
+top=$(git rev-parse --show-toplevel) || exit 1
+cd "$top" || exit 1
+
+py="${BLUE_PYTHON:-}"
+if [ -z "$py" ]; then
+    for candidate in python py python3; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            py="$candidate"
+            break
+        fi
+    done
+fi
+if [ -z "$py" ]; then
+    echo "pre-push: no Python found; set BLUE_PYTHON to run the tests." >&2
+    exit 1
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "pre-push: note - uncommitted changes are in the working copy, and the"
+    echo "          tests run on the working copy, not only on what is pushed."
+fi
+
+echo "pre-push: running Blue's tests before pushing..."
+exec "$py" scripts/run_tests.py --quiet

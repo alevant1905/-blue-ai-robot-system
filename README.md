@@ -63,6 +63,12 @@ Open **`/panel`** for one human-led conversation with Blue, Hexia, and Casper. C
 - **Did it work?** `python run.py` prints the last backup's date at start-up and warns when it is old or had a problem; details are in `data/last_backup.json` and `data/logs/backup.log`.
 - **Restore** (with Blue stopped): `python scripts/backup_blue.py --verify <zip>`, unzip, and copy the files back to the same paths. `--list` shows what is kept where.
 
+### 🧪 Tests before every push
+
+`python scripts/run_tests.py` runs the whole suite (about 3,700 tests, under a minute in parallel). None of them can act on the house: tools are stubbed before anything runs.
+
+`python scripts/install_git_hooks.py` turns on a pre-push check for this clone: every `git push` runs the suite first and stops if anything fails. Pushes that only delete a branch or tag skip it.
+
 ### 🖥️ Web interfaces
 
 All reachable from the home hub at `http://localhost:5000/`:
