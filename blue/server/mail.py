@@ -858,7 +858,10 @@ def _inject_pending_vision(messages: List[Dict[str, Any]],
         # bluetools rebinds _vision_queue (/chat/eyes), so read it there.
         queue = bt._vision_queue
         held = {id(img) for img in waiting}
-        mine = [img for img in queue.pending_images if id(img) not in held]
+        # A glance Blue took on his own in a chat (room_glance) is that chat
+        # turn's alone, even one taken while this reply was being written.
+        mine = [img for img in queue.pending_images
+                if id(img) not in held and not getattr(img, "glance", "")]
         if not mine:
             return False
         is_camera = any(img.is_camera_capture for img in mine)

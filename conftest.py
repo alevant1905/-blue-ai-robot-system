@@ -91,6 +91,11 @@ os.environ.setdefault("BLUE_CONTINUITY_THREADS", "0")
 os.environ.setdefault("BLUE_EMAIL_AUTOREPLY_DISABLED", "1")
 os.environ.setdefault("BLUE_MEMORY_VECTORS", "0")
 os.environ.setdefault("BLUE_HEADS_DISABLED", "1")
+# Blue's own glance at the room (blue/server/room_glance.py) opens the camera
+# without going through execute_tool, so the chat fixture's stub never sees
+# it. Off for every test, forced: tests/test_room_glance.py turns it on with
+# the camera stubbed (2026-12-15, two class-greeting tests took real frames).
+os.environ["BLUE_ROOM_GLANCE"] = "0"
 os.environ.setdefault("BLUE_LM_INPUT_BUDGET_TOKENS", "100000")
 os.environ.pop("BLUE_THINKING_MODELS", None)
 os.environ.pop("BLUE_THINKING_EFFORT", None)

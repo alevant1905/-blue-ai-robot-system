@@ -3683,6 +3683,9 @@ class ImageInfo:
     is_camera_capture: bool
     added_at: str
     is_ambient: bool = False   # kid "look" frame: warm/brief prompt, no face-rec dump
+    # A glance Blue took on his own ("arrival" / "showing", blue/server/
+    # room_glance.py): its own prompt, shown once, then deleted unlogged.
+    glance: str = ""
 
 class VisionImageQueue:
     """
@@ -3705,7 +3708,7 @@ class VisionImageQueue:
         self.pending_images = []
 
     def add_image(self, filepath: str, filename: str, is_camera: bool = False,
-                  is_ambient: bool = False, force: bool = False):
+                  is_ambient: bool = False, force: bool = False, glance: str = ""):
         """Add an image to the queue to be shown. `force` bypasses the
         already-viewed dedup (a kid "look" must always present the frame, even
         if the scene is identical to a previous one)."""
@@ -3730,7 +3733,8 @@ class VisionImageQueue:
                 hash=img_hash,
                 is_camera_capture=is_camera,
                 added_at=datetime.datetime.now().isoformat(),
-                is_ambient=is_ambient
+                is_ambient=is_ambient,
+                glance=glance or ""
             ))
             print(f"   [VISION-QUEUE] Added {filename} (hash: {img_hash[:8]})")
         else:
@@ -6629,9 +6633,14 @@ def _cam_hub_capture(zoom, zoom_region):
 
 
 def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center",
-                         robot: str = None) -> str:
+                         robot: str = None, glance: str = None) -> str:
     """
     Capture a BRAND NEW image from the camera - IMPROVED VERSION.
+
+    `glance` ("arrival" / "showing"): a look Blue takes on his own
+    (blue/server/room_glance.py). The file is named glance_*, and the queued
+    image is shown with the glance prompt once, then deleted without being
+    logged in visual memory.
 
     View control:
     - look: left/right/up/down/center — physically turns the robot's head
@@ -6761,7 +6770,8 @@ def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center
             print(f"   [CAMERA] {eff_zoom:g}x {kind} zoom on the {zoom_region or 'center'} of the view")
 
         # Generate UNIQUE filename with timestamp
-        filename = f"camera_NEW_{timestamp}.jpg"
+        filename = (_room_glance.glance_filename(timestamp) if glance
+                    else f"camera_NEW_{timestamp}.jpg")
         filepath = os.path.join(CAMERA_FOLDER, filename)
 
         # Save with HIGH quality
@@ -6788,9 +6798,11 @@ def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center
         # capture replaces the vision queue. Keeping them out of the document
         # index prevents them from drowning real uploads in search results.
 
-        # CRITICAL: Clear queue and add ONLY this new image
+        # CRITICAL: Clear queue and add ONLY this new image. A glance is shown
+        # even when the room looks as it did last time (force).
         _vision_queue.clear()
-        _vision_queue.add_image(filepath, filename, is_camera=True)
+        _vision_queue.add_image(filepath, filename, is_camera=True,
+                                force=bool(glance), glance=glance or "")
 
         print(f"   [VISION] Queued NEW camera image: {filename}")
 
@@ -6833,6 +6845,49 @@ def capture_camera_image(look: str = None, zoom=None, zoom_region: str = "center
             "success": False,
             "error": f"Camera capture failed: {str(e)}"
         })
+
+
+def _maybe_glance_at_room(user_name: str, intent_msg: str, last_user_msg, *,
+                          explicit_camera: bool = False,
+                          no_model: bool = False) -> Optional[str]:
+    """Blue glances at the room on his own when what was said suggests
+    something to see, someone arriving or something held up, at most once
+    in ten minutes (blue/server/room_glance.py). Queues the photo for this
+    turn's model call and returns the cue's kind, or returns None.
+
+    Alex's devices only: `user_name` is the chat's speaker, so Vilda's iPad
+    never glances, and the email path never calls this. BLUE_ROOM_GLANCE=0
+    turns it off (the test suite does, so no test opens the real camera)."""
+    if os.environ.get("BLUE_ROOM_GLANCE", "1").strip() == "0":
+        return None
+    try:
+        _room_glance.sweep(CAMERA_FOLDER)
+        outside = (not isinstance(last_user_msg, str)
+                   or (intent_msg or "").strip() != last_user_msg.strip())
+        kind = _room_glance.should_glance(
+            intent_msg,
+            owner=(user_name == _DEFAULT_USER and user_name not in _CHAT_ONLY_USERS),
+            outside_text=outside,
+            explicit_camera=explicit_camera,
+            images_pending=_vision_queue.has_images(),
+            no_model=no_model)
+        if not kind:
+            return None
+        if not _room_glance.claim():
+            since = _room_glance.seconds_since() or 0
+            print(f"   [GLANCE] {kind} cue, but he glanced {int(since // 60)} min "
+                  "ago; not again yet")
+            return None
+        print(f"   [GLANCE] {kind} cue: glancing at the room")
+        result = json.loads(capture_camera_image(glance=kind) or "{}")
+        if not result.get("success"):
+            print(f"   [GLANCE] no photo: {result.get('error')}")
+            return None
+        return kind
+    except Exception as e:
+        log.warning(f"[GLANCE] skipped: {e}")
+        return None
+
 
 def create_document_file(filename: str, content: str, file_type: str = "txt") -> str:
     """Create a new document and save it to the documents folder."""
@@ -9505,6 +9560,17 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
     # (BLUE_IMAGE_MEMORY_MIN, default 5 minutes).
     global _recent_image_paths, _recent_image_at, _recent_image_window
     _reattached = False
+    # A glance belongs to the turn that took it: one still queued from a turn
+    # that never reached the model is dropped and deleted, never shown later.
+    _stale_glances = [img for img in _vision_queue.pending_images
+                      if getattr(img, "glance", "")
+                      and (_room_glance.is_stale(img.added_at)
+                           or not os.path.exists(img.filepath))]
+    if _stale_glances:
+        _vision_queue.pending_images = [img for img in _vision_queue.pending_images
+                                        if img not in _stale_glances]
+        _room_glance.discard(img.filepath for img in _stale_glances)
+        print(f"   [GLANCE] dropped {len(_stale_glances)} unshown glance photo(s)")
     if (not _vision_queue.has_images() and _recent_image_paths
             and globals().get("_recent_image_window", "") == _chat_window()):
         import time as _t
@@ -9551,6 +9617,10 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
         # heavy face-recognition dump for speed.
         _is_ambient = any(getattr(img, 'is_ambient', False)
                           for img in _vision_queue.pending_images)
+        # A glance Blue took on his own (blue/server/room_glance.py): a prompt
+        # that lets him use what he sees without describing the room.
+        _glance_kind = next((img.glance for img in _vision_queue.pending_images
+                             if getattr(img, 'glance', '')), "")
 
         # Build image message
         image_parts = []
@@ -9586,6 +9656,8 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                     "8-year-old. Only mention what you can ACTUALLY see; if it's "
                     "blurry or dark, say so kindly and ask her to show you again.]"
                 ]
+            elif _glance_kind:
+                vision_prompt_parts = [_room_glance.prompt_for(_glance_kind)]
             else:
                 vision_prompt_parts = [
                     "[CAMERA IMAGE: Describe what you ACTUALLY see. Who, what, where, objects, lighting. "
@@ -9683,8 +9755,9 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
                 except Exception as e:
                     print(f"   [FACE] recognition skipped: {e}")
 
-            # Add recent visual history for scene change awareness
-            if VISUAL_MEMORY_AVAILABLE:
+            # Add recent visual history for scene change awareness. Not for a
+            # glance: "note any changes" is a request to describe the room.
+            if VISUAL_MEMORY_AVAILABLE and not _glance_kind:
                 try:
                     history_context = vm.get_visual_history_context(
                         limit=3, observer=_active_chat_robot())
@@ -9715,6 +9788,7 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
         for img_info in _vision_queue.pending_images:
             is_camera = img_info.is_camera_capture
             label = ("[Live view through Vilda's camera:]" if getattr(img_info, 'is_ambient', False)
+                     else _room_glance.LABEL if getattr(img_info, 'glance', '')
                      else ("[Your current view:]" if is_camera else f"Image: {img_info.filename}"))
 
             image_parts.append({"type": "text", "text": f"\n{label}"})
@@ -9792,17 +9866,26 @@ def _chat_inject_vision(messages: List[Dict[str, Any]]) -> None:
         # Save image paths before clearing so we can link the LLM's response to
         # the image. Not for a photo brought back for a follow-up: it was
         # logged as an observation when first seen, and "it's navy blue" is
-        # not a new one.
-        _shown_paths = [img.filepath for img in _vision_queue.pending_images]
+        # not a new one. Nor for a glance: Alex chose that a photo Blue takes
+        # on his own is seen for this reply and kept nowhere (2026-12-15).
+        _glance_paths = [img.filepath for img in _vision_queue.pending_images
+                         if getattr(img, 'glance', '')]
+        _shown_paths = [img.filepath for img in _vision_queue.pending_images
+                        if not getattr(img, 'glance', '')]
         _set_turn_vision("_last_vision_image_paths",
                          [] if _reattached else list(_shown_paths))
         # Remember this image for short-window chat follow-ups.
         import time as _t
-        _recent_image_paths = _shown_paths
-        _recent_image_at = _t.time()
-        _recent_image_window = _chat_window()
+        if _shown_paths:
+            _recent_image_paths = _shown_paths
+            _recent_image_at = _t.time()
+            _recent_image_window = _chat_window()
         _vision_queue.mark_as_viewed()
         _vision_queue.clear()
+        # In the prompt now as base64 (a guard's retry reuses the call's
+        # messages), so the file itself can go.
+        if _glance_paths and _room_glance.discard(_glance_paths):
+            print("   [GLANCE] photo shown once and deleted")
 
 
 _LONG_ARGUMENT_TOOLS = {"create_document", "create_note", "update_note",
@@ -14793,6 +14876,7 @@ from blue.server import turn_completion as _turn_completion
 from blue.server import tool_handlers as _tool_handlers
 from blue.server import code_reader as _code_reader
 from blue.tool_selector.detectors.code import asks_for_own_code as _asks_for_own_code
+from blue.server import room_glance as _room_glance
 
 
 # ===== J-space (Blue-J — experimental, kept SEPARATE from the household Blue) =====
@@ -16334,6 +16418,17 @@ def chat_completions():
         # happens on the LLM path — never take the zero-LLM shortcut then.
         if _vision_queue.has_images():
             _is_zero_llm = False
+
+        # Blue glancing at the room on his own when what's said suggests
+        # something to see: someone arriving, something held up. Alex's
+        # devices only, at most once in ten minutes, and the photo is seen for
+        # this reply only (blue/server/room_glance.py). Not when the turn looks
+        # on purpose or never asks the model.
+        _maybe_glance_at_room(
+            user_name, _intent_msg, last_user_msg,
+            explicit_camera=(_quick_tool in _room_glance.CAMERA_TOOLS
+                             or detect_camera_capture_intent(_intent_msg)),
+            no_model=bool(_is_zero_llm or _grounded_reply))
 
         if not _is_zero_llm:
             # Sanitising, memory, dated recall, family facts, self-history,

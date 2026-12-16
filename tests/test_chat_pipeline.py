@@ -166,7 +166,11 @@ def chat(monkeypatch):
     monkeypatch.setattr(bt, "_reminder_occurrences", lambda now: [],
                         raising=False)
 
-    # 4) HARDWARE. No head should twitch during a test run.
+    # 4) HARDWARE. No head should twitch during a test run, and no camera
+    #    open: Blue's own glance (room_glance) calls capture_camera_image
+    #    itself, not through execute_tool.
+    monkeypatch.setattr(bt, "capture_camera_image", lambda *a, **k: json.dumps(
+        {"success": False, "error": "no camera in tests"}))
     monkeypatch.setattr(bt.blue_head, "get_head",
                         lambda *a, **k: types.SimpleNamespace(
                             driver="stub", eye_color=lambda *a: True,
