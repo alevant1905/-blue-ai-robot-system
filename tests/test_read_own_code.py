@@ -473,6 +473,32 @@ def test_a_search_may_be_followed_by_one_read_then_the_answer(code_chat):
     assert "class MemoryStore" in "\n".join(tool_messages(answer))
 
 
+def test_a_guard_retry_after_reading_code_still_has_what_he_read(code_chat, monkeypatch):
+    """2026-12-15: Blue read four of his files and quoted a code comment's
+    "Athena is 10". The age guard's retry was asked from the page thread
+    alone, without the files, and said he could only see a directory
+    listing."""
+    monkeypatch.setattr(bt, "_canonical_person_ages", lambda: {"athena": "11"})
+    redo = "memory_store.py defines a MemoryStore class: that is what I remember with."
+    code_chat.model.queue(
+        tool_call("read_own_code", action="read", path="blue/memory_store.py"),
+        "A comment in memory_store.py says Athena is 10.",
+        redo)
+    response = code_chat.ask("read your blue/memory_store.py and tell me what you learn")
+
+    retries = [p for p in code_chat.model.payloads
+               if "[Internal check, not from the user" in json.dumps(p["messages"])]
+    assert len(retries) == 1, "no guard asked for the reply again"
+    retry = retries[0]
+    assert "class MemoryStore" in "\n".join(tool_messages(retry)), \
+        "the retry was asked without what he read"
+    assert retry["messages"][0]["role"] == "system"
+    last = retry["messages"][-1]
+    assert last["role"] == "user" and "Internal check" in last["content"]
+    assert not retry.get("tools")
+    assert reply_of(response) == redo
+
+
 def test_no_follow_up_after_a_pass_that_ran_another_tool(code_chat):
     code_chat.model.queue(
         tool_calls(("get_weather", {"location": "here"}),

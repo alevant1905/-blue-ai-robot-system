@@ -189,6 +189,22 @@ def test_the_note_rides_inside_a_turn_with_a_picture():
     assert len(picture) == 2, "the caller's turn was changed in place"
 
 
+def test_after_a_tools_results_the_note_goes_last():
+    """A retry asked from a tool turn's last call: the note is read after
+    what the tools returned, not pinned to the question before them."""
+    messages = [{"role": "system", "content": "S"},
+                {"role": "user", "content": "read your head.py"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+                {"role": "tool", "tool_call_id": "c1", "content": "def head(): ..."}]
+
+    turn_completion._pin_regen_note(messages, "[You stated a wrong age.]")
+
+    assert len(messages) == 5
+    assert messages[1]["content"] == "read your head.py"
+    assert messages[-1]["role"] == "user"
+    assert "You stated a wrong age." in messages[-1]["content"]
+
+
 def test_the_frame_names_every_way_a_guard_note_says_the_draft():
     """The guards' notes say "your last reply" ("…your last reply acknowledged
     a correction…") and "You just told the user…" too. With the draft gone,

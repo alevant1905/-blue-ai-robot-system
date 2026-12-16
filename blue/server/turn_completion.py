@@ -844,10 +844,13 @@ def _pin_regen_note(messages, note) -> None:
     """A guard's note, framed as a check on an unsent draft, inside the
     user's live turn in `messages` (in place). Inside, not after: a second
     user turn would sit beside a picture's, and _normalize_message_alternation
-    keeps only the newer of two that are not both text."""
+    keeps only the newer of two that are not both text. After a tool's
+    results it goes last, so it is read after what the tools returned."""
     framed = _REGEN_FRAME_HEAD + (note or "").strip() + _REGEN_FRAME_TAIL
     for i in range(len(messages) - 1, -1, -1):
         message = messages[i]
+        if message.get("role") == "tool":
+            break
         if message.get("role") != "user":
             continue
         content = message.get("content")
@@ -860,6 +863,12 @@ def _pin_regen_note(messages, note) -> None:
             return
         break
     messages.append({"role": "user", "content": framed})
+
+
+def _carries_tool_results(messages) -> bool:
+    """Whether a call's messages hold what a tool returned (role "tool")."""
+    return any(isinstance(m, dict) and m.get("role") == "tool"
+               for m in (messages or ()))
 
 
 def _run_reply_guards(final_content, response, *, messages, robot,
@@ -1015,6 +1024,18 @@ def _run_reply_guards(final_content, response, *, messages, robot,
                 ]
                 max_tokens = int(_turn_last.get("max_tokens") or max_tokens)
                 _visible = _turn_last.get("visible")
+            elif _turn_last and _carries_tool_results(_turn_last.get("messages")):
+                # Tools ran: the retry is asked from the turn's last call, with
+                # its system message, the tools' results and the loop's closing
+                # note, which already carries the short message's note. The page
+                # thread never held what the tools returned. On 2026-12-15 Blue
+                # read four of his own files and quoted a code comment's "Athena
+                # is 10". The age guard's retry, asked from the page thread
+                # alone, said he could only see a directory listing.
+                _retry_msgs = list(_turn_last["messages"])
+                _pin_regen_note(_retry_msgs, note)
+                if _turn_cap:
+                    max_tokens = min(max_tokens, int(_turn_cap))
             else:
                 _retry_msgs = list(messages)
                 if _turn_note:
