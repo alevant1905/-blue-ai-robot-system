@@ -1626,6 +1626,7 @@ from blue.tool_selector import (
 )
 from blue.tool_selector.detectors.calendar import asks_for_reminder
 from blue.tool_selector.detectors.gmail import asks_to_send_mail
+from blue.tool_selector.detectors.vision import asks_for_camera
 from blue.utils import strip_conversational_filler, strip_pasted_block
 from blue_reply_text import (strip_reasoning_tags, strip_tool_markup,
                              written_tool_calls)
@@ -9228,9 +9229,11 @@ def detect_hallucinated_action(response: str) -> str | None:
 # appointment?" turned a claimed reminder into a real one, and so did "don't
 # remind me" and "remind me of those ideas" (review of c21427e).
 _MAIL_CLAIM_TOOLS = frozenset({"send_gmail", "reply_gmail", "email_snapshot"})
+# The camera the same way (vision.asks_for_camera, with the fast path's
+# detect_camera_capture_intent): as substrings, "look" in "take a close and
+# careful look at the files that comprise your agentic harness" and "have a
+# look at them" made a reply's "I can see…" a real photo (2026-12-15, -16).
 _ACTION_REQUEST_WORDS = {
-    "capture_camera": ("photo", "picture", "camera", "snapshot", "look", "see",
-                       "capture", "pic", "watch"),
     "create_note": ("note", "write down", "jot", "save", "remember this"),
     # Lights and music had no entry, so any sentence that read as a claim was
     # forced through as if asked for. Nobody mentioned a light when "the
@@ -9304,6 +9307,8 @@ def _user_requested_action(tool_name: str, user_text: str) -> bool:
         return asks_to_send_mail(t)
     if tool_name == "create_reminder":
         return asks_for_reminder(t)
+    if tool_name == "capture_camera":
+        return asks_for_camera(t) or detect_camera_capture_intent(t)
     words = _ACTION_REQUEST_WORDS.get(tool_name)
     if not words:
         return True
@@ -9322,8 +9327,13 @@ def _scrub_action_claim_sentences(text: str, tool_name: str) -> str:
                     or re.match(r"^\s*it['’]?s all (?:handled|done|set|taken care of)",
                                 s, re.I))]
     out = ' '.join(kept).strip()
-    return out or ("To be clear — I didn't actually send or do anything just now. "
-                   "What would you like to know?")
+    if out:
+        return out
+    if tool_name == "capture_camera":
+        return ("I haven't looked through my camera this turn, so I can't "
+                "say what's in the room right now.")
+    return ("To be clear — I didn't actually send or do anything just now. "
+            "What would you like to know?")
 
 
 # Email helper functions (still used by send_gmail tool execution)

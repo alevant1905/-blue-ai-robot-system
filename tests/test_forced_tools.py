@@ -1496,3 +1496,138 @@ def test_the_lights_still_being_on_is_no_claim():
 ])
 def test_a_light_or_music_claim_is_forced_only_when_one_was_asked_for(tool, said, asked):
     assert bt._user_requested_action(tool, said) is asked
+
+
+# ---- a photo nobody asked for ------------------------------------------------
+# 2026-12-15 19:09, "have a look at them. any insights into yourself?", and
+# 2026-12-16 07:59, "i want you to take a close and careful look at the files
+# that comprise your agentic harness…": each fast-executed a library search,
+# the answer said Blue was looking at the room, and that claim was run as a
+# REAL capture_camera. "look" counted as asking for the camera.
+
+HARNESS = ("i want you to take a close and careful look at the files that "
+           "comprise your agentic harness and tell me if there is anything else "
+           "that surprises you")
+CAMERA_CLAIM = "I'm looking at your office again. I can see your desk and the lamp."
+
+
+@pytest.mark.parametrize("said", [
+    HARNESS,
+    "have a look at them. any insights into yourself?",
+    "no dont look through your eyes (camera) but at the files that comprise "
+    "your agentic harness",
+    "it seems fine to me",
+    "what's the big picture here?",
+    "check out this topic",
+    "watch your tone, blue",
+    "let me see the syllabus",
+    "I'll send you a pic later",
+])
+def test_looking_at_something_else_asks_for_no_photo(said):
+    assert not bt._user_requested_action("capture_camera", said)
+
+
+@pytest.mark.parametrize("said", [
+    "what do you see right now?",
+    "take a photo",
+    "who is this?",
+    "look up and tell me what you see",
+    "can you see me?",
+    "what's in front of you?",
+    "email me a photo of what you see",
+])
+def test_a_camera_request_is_still_one(said):
+    assert bt._user_requested_action("capture_camera", said)
+
+
+def _fast_exec_with(monkeypatch, replies, said):
+    ran, sent = [], []
+    monkeypatch.setattr(bt, "execute_tool",
+                        lambda name, *a, **k: ran.append(name) or "[stubbed library text]")
+
+    def call_lm_studio(messages, **kwargs):
+        sent.append(messages)
+        return _raw(replies.pop(0))
+
+    monkeypatch.setattr(bt, "call_lm_studio", call_lm_studio)
+    response, pending = tool_pipeline.direct_execute(
+        {"search_documents"}, [{"role": "user", "content": said}],
+        "search_documents", {"query": said[:100]}, said, "blue")
+    return response, pending, ran, sent
+
+
+def test_a_camera_claim_after_a_library_search_takes_no_photo(monkeypatch):
+    clean = "Three things surprised me in my harness files."
+    response, pending, ran, sent = _fast_exec_with(
+        monkeypatch, [CAMERA_CLAIM, clean], HARNESS)
+
+    assert ran == ["search_documents"], "the claim was run as a real capture"
+    assert pending is None
+    assert response["choices"][0]["message"]["content"] == clean
+    assert "no photo was taken" in sent[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("again, left", [
+    ("Your harness has three layers. I can see your desk and the lamp.",
+     "Your harness has three layers."),
+    ("I can see your desk and the lamp.",
+     "I haven't looked through my camera this turn, so I can't say what's in "
+     "the room right now."),
+])
+def test_a_camera_claim_that_stays_is_cut(monkeypatch, again, left):
+    response, pending, ran, _ = _fast_exec_with(
+        monkeypatch, [CAMERA_CLAIM, again], HARNESS)
+
+    assert ran == ["search_documents"] and pending is None
+    assert response["choices"][0]["message"]["content"] == left
+
+
+def test_a_camera_asked_for_beside_a_search_is_still_taken(monkeypatch):
+    """The compound case the guard is for: the camera was asked for too."""
+    _, pending, ran, _ = _fast_exec_with(
+        monkeypatch, [CAMERA_CLAIM],
+        "find my syllabus and then tell me what you see right now")
+    assert pending == "capture_camera"
+
+
+def test_i_can_see_after_a_capture_this_turn_is_true(chat):
+    """"Turn your head left" is a capture with look=left, and asks for no
+    camera in words. What follows was seen: the answer after a tool pass is
+    final, never judged as a claim nobody asked for."""
+    seen = "I can see the bookshelf on your left."
+    chat.model.queue(tool_call("capture_camera", look="left"), seen)
+    reply = reply_of(chat.ask("turn your head left"))
+
+    assert [c["tool"] for c in chat.executed] == ["capture_camera"]
+    assert reply == seen
+    assert "did not ask for any such action" not in json.dumps(chat.model.payloads)
+
+
+def test_mail_that_asks_for_no_look_gets_no_photo_from_a_claim(owner_mail):
+    owner_mail.replies.extend([
+        "I can see your desk from here, all tidy. — Blue",
+        # What the old forced turn got back, and ran: a real capture.
+        tool_call("capture_camera")])
+    owner_mail.reply_to("how's the house doing today?")
+    assert owner_mail.executed == []
+
+
+def test_mail_with_an_unasked_camera_claim_is_written_again(owner_mail):
+    rewritten = "The house is quiet today. — Blue"
+    owner_mail.replies.extend([
+        "I can see your desk from here, all tidy. — Blue", rewritten])
+    reply = owner_mail.reply_to("how's the house doing today?")
+
+    assert reply == rewritten and owner_mail.executed == []
+    assert owner_mail.calls[-1].get("include_tools") is False, \
+        "the rewrite must be asked with no tools"
+
+
+def test_mail_that_asks_what_he_sees_gets_the_photo(owner_mail):
+    owner_mail.replies.extend([
+        "I can see your desk from here. — Blue",
+        tool_call("capture_camera"),
+        "Your desk is tidy. — Blue"])
+    owner_mail.reply_to("what do you see right now?")
+
+    assert owner_mail.executed == ["capture_camera"]

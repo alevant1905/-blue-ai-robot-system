@@ -1547,6 +1547,24 @@ def _generate_reply_for_email(original: Dict[str, Any]) -> str:
                 if claimed == "create_reminder" and not bt._user_requested_action(
                         claimed, f"{subject}\n{body}"):
                     claimed = None
+                # "I can see…" is backed by a real photo only when the mail
+                # asked Blue to look. Otherwise no photo is taken that nobody
+                # asked for: the reply is written again without the claim,
+                # and a claim that stays is cut (as in chat).
+                if (claimed == "capture_camera" and claimed not in executed
+                        and not bt._user_requested_action(claimed, f"{subject}\n{body}")):
+                    print("   [AUTO-REPLY] reply claims to see, but the mail asked "
+                          "for no look — writing it again, no photo taken")
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": (
+                        "[Correction: you wrote as though you were looking "
+                        "through your camera, but no photo was taken and the "
+                        "email did not ask you to look. Write the reply again "
+                        "without describing anything as seen.]")})
+                    again = _final_text()
+                    if again and not bt._ACTION_CLAIM_PATTERNS[claimed].search(again):
+                        return again
+                    return bt._scrub_action_claim_sentences(again or content, claimed)
                 tool_exists = any(
                     (t.get('function', {}) or {}).get('name') == claimed
                     for t in (tools_payload or [])

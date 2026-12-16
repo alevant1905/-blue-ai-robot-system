@@ -191,6 +191,23 @@ def extract_email_snapshot_args(msg_lower: str) -> dict:
     return args
 
 
+def asks_for_camera(text: str) -> bool:
+    """True when these words, the speaker's own, ask Blue to look through his
+    camera now: a capture ("what do you see", "take a photo", "look up and
+    tell me…"), a recognition ("who is this"), or a photo by email. The same
+    tests the selector uses, as a yes/no, for judging a reply that claims to
+    see: a claim is backed by a real photo only when one was asked for.
+    "Take a close and careful look at the files…" and "have a look at them"
+    ask for none (2026-12-15 and -16: each claim became a real photo)."""
+    msg_lower = (text or "").lower().replace("’", "'")
+    if not msg_lower.strip():
+        return False
+    detector = VisionDetector()
+    return bool(detector._detect_camera_intent(msg_lower, {})
+                or detector._detect_recognition_intent(msg_lower, {})
+                or is_email_snapshot_request(msg_lower))
+
+
 class VisionDetector(BaseDetector):
     """Detects camera, image viewing, and recognition intents."""
 

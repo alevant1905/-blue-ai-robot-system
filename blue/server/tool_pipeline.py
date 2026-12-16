@@ -504,6 +504,38 @@ def direct_execute(_DIRECT_EXEC_TOOLS, conversation_messages, improved_force_too
                     bt._save_visual_observation(cleaned, observer=bt._active_chat_robot())
                 return response, pending_force_tool
 
+            # A camera claim nobody asked for is no reason to take a photo.
+            # Told to "take a close and careful look at the files that
+            # comprise your agentic harness", Blue answered a library search
+            # with "I'm looking at your office", and the claim was run as a
+            # real capture (2026-12-16; "have a look at them" did the same
+            # on 12-15). Answer again without it; if the claim stays, cut it.
+            if hallucinated_tool == "capture_camera" and \
+                    not bt._user_requested_action(hallucinated_tool, last_user_message):
+                print("   [SKIP-RETRY] capture_camera claim but the user asked for no "
+                      "look — answering again without it, no photo taken")
+                _camera_note = (
+                    "[Correction: you wrote as though you were looking through "
+                    "your camera, but no photo was taken this turn and the user "
+                    "did not ask you to look through it. Answer the user's own "
+                    "message from what the tool above returned, without "
+                    "describing anything as seen: "
+                    f"\"{(last_user_message or '').strip()[:300]}\"]")
+                retry = bt.call_lm_studio(
+                    list(conversation_messages)
+                    + [{"role": "assistant", "content": content},
+                       {"role": "user", "content": _camera_note}],
+                    include_tools=False, force_tool=None, iteration=1,
+                    thinking=_retry_thinking)
+                retry_text = _reply_text(retry) if retry else ""
+                _camera_claim = bt._ACTION_CLAIM_PATTERNS["capture_camera"]
+                if retry_text and not _camera_claim.search(retry_text):
+                    return retry, pending_force_tool
+                cleaned = bt._scrub_action_claim_sentences(
+                    retry_text or content, "capture_camera")
+                return {"choices": [{"message": {
+                    "role": "assistant", "content": cleaned}}]}, pending_force_tool
+
             print(f"   [WARN] Fast-exec model claimed to {hallucinated_tool} after {improved_force_tool} — running it for real")
             # Drop the synthetic "[Answer naturally...]" guard turn so
             # the loop's next call doesn't see it as the latest user msg.
