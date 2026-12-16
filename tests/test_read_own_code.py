@@ -324,6 +324,18 @@ ASKS = [
     "what does bluetools.py line 1834 do",
     "I don't know how your memory works in the code, can you check?",
     "compare this code with your code",
+    # 2026-12-16, Alex's own words; both went to the library search.
+    HARNESS_ASK := ("i want you to take a close and careful look at the files that "
+                    "comprise your agentic harness and tell me if there is anything "
+                    "else that surprises you"),
+    HARNESS_REDIRECT := ("no dont look through your eyes (camera) but at the files "
+                         "that comprise your agentic harness. i gave you access to "
+                         "them last night"),
+    "take a look at your python files",
+    "what's in the files that make you up?",
+    "look at the modules that run you",
+    "show me the files you're made of",
+    "don't look at the camera but at your code",
 ]
 
 NOT_ASKS = [
@@ -342,6 +354,13 @@ NOT_ASKS = [
     "no need to look at the code",
     "tell me about yourself",
     "play some jazz",
+    "look at the files that make up your library",
+    "what's in your code? don't read it, just guess",
+    "don't read bluetools.py but tell me how you feel",
+    "don't look at your code but at the camera",
+    "your harness is impressive",
+    "i was looking at the files that comprise your harness yesterday",
+    "is that just your programming?",
 ]
 
 
@@ -359,6 +378,8 @@ def test_other_talk_is_not(text):
     "read your bluetools.py",
     "how does your memory work in the code",
     "look at blue/head.py lines 1000-1100",
+    HARNESS_ASK,
+    HARNESS_REDIRECT,
 ])
 def test_the_selector_picks_it_without_a_tie(text):
     result = ImprovedToolSelector().select_tool(text)
@@ -497,6 +518,21 @@ def test_a_guard_retry_after_reading_code_still_has_what_he_read(code_chat, monk
     assert last["role"] == "user" and "Internal check" in last["content"]
     assert not retry.get("tools")
     assert reply_of(response) == redo
+
+
+@pytest.mark.parametrize("text", [HARNESS_ASK, HARNESS_REDIRECT])
+def test_asked_for_his_harness_he_reads_his_code_not_the_library(code_chat, text):
+    """2026-12-16: both asks ran search_documents, the first then took a
+    camera photo, and Blue said his search was "scoped to the library"."""
+    code_chat.model.queue(tool_call("read_own_code", action="list"),
+                          "Here's what my harness is made of.")
+    code_chat.ask(text)
+    ran = [e["tool"] for e in code_chat.executed]
+    assert ran and ran[0] == "read_own_code", ran
+    assert "search_documents" not in ran and "capture_camera" not in ran, ran
+    assert code_chat.reads and ok(code_chat.reads[0])
+    first = code_chat.model.main[0]
+    assert [t["function"]["name"] for t in first["tools"]] == ["read_own_code"]
 
 
 def test_no_follow_up_after_a_pass_that_ran_another_tool(code_chat):

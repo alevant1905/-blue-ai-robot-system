@@ -28,11 +28,29 @@ from .base import BaseDetector
 
 TOOL = "read_own_code"
 
-# "your code", "your source code", "your own codebase", "your repo".
+# "your code", "your source code", "your own codebase", "your repo",
+# "your python files", "your agentic harness".
 _YOUR_CODE_RE = re.compile(
-    r"\byour\s+(?:own\s+)?(?:python\s+|source\s+)?"
-    r"(?:code\s*base|codebase|code|repo|repository|source\s+files?)"
-    r"(?!\s+(?:of|word|words|name|names|phrase)\b)\b")
+    r"\byour\s+(?:own\s+)?(?:"
+    r"(?:python\s+|source\s+)?(?:code\s*base|codebase|code|repo|repository)"
+    r"|(?:python|source)\s+(?:files?|modules?|scripts?)"
+    r"|(?:agentic\s+|agent\s+|ai\s+|software\s+)?(?:harness|scaffold(?:ing)?)"
+    r")(?!\s+(?:of|word|words|name|names|phrase)\b)\b")
+
+# Files named by what they are to him, not by "code" (2026-12-16: "look at
+# the files that comprise your agentic harness" went to the library search):
+# "the files that make you up", "the modules that run you", "the files
+# you're made of". Only what is him counts: "the files that make up your
+# library" is the document library.
+_HIM = (r"(?:you|yourself|your\s+(?:own\s+)?(?:agentic\s+|agent\s+)?"
+        r"(?:harness|scaffold(?:ing)?|system|brain|mind|body|self|program|software"
+        r"|code\s*base|codebase|code|architecture|framework|internals))\b")
+_FILES_OF_HIM_RE = re.compile(
+    r"\b(?:files?|modules?|scripts?|source)\s+(?:that\s+|which\s+)?"
+    r"(?:(?:comprise|compose|constitute|make\s+up|define|run|power|drive|implement)\s+" + _HIM
+    + r"|make\s+you\s+(?:up|work|tick|run)\b"
+    + r"|(?:you(?:'re|\s+are)|you\s+were)\s+(?:made|built|written|coded)\s+(?:of|from|in)\b"
+    + r"|you\s+run\s+on\b)")
 
 # "in the code", "inside your code", "from the source code" — about Blue's
 # code when the same message is about him ("how does your memory work in
@@ -63,7 +81,15 @@ _ASK_RE = re.compile(
     r"|" + _LEAD + r"(?:read|open|show|look|check|search|grep|find|explain|walk"
     r"|review|scan|go\s+through|dig|peek|print|display|list|view|tell|describe"
     r"|summari[sz]e|inspect|examine|audit|study|pull\s+up|bring\s+up|compare"
-    r"|debug|trace|analy[sz]e)\b")
+    r"|debug|trace|analy[sz]e|take\s+a\s+(?:\w+\s+){0,4}?look)\b")
+
+# "don't look through your camera but at your code": the negation governs
+# what comes before the "but", and the "but at" is itself the ask.
+_TURN_RE = re.compile(r"\b(?:but|instead|rather)\b")
+_REDIRECT_RE = re.compile(
+    r"\b(?:look|looking|read|reading|search|searching|check|checking|peek|peeking"
+    r"|go\s+through)\b[^.?!;]{0,80}?\b(?:but|instead|rather)\s+(?:rather\s+|instead\s+)?"
+    r"(?:at|into|inside|through)\b")
 
 # Asked NOT to: a negation that governs a reading verb ("don't read your
 # code", "no need to look at the code") — not "I don't know how your memory
@@ -116,15 +142,43 @@ def _params(message: str, msg_lower: str, files: List[str]) -> Dict:
     return params
 
 
+def _outside_negations(msg_lower: str) -> Optional[str]:
+    """The message without what it says NOT to do, or None when a negation
+    may govern the rest of it. A negation runs to the next "but", "instead"
+    or "rather" ("don't look through your camera but at your code"). With no
+    such turn after it, it may govern the whole message ("what's in your
+    code? don't read it"), so the message asks for nothing."""
+    kept, pos = [], 0
+    for m in _NEGATION_RE.finditer(msg_lower):
+        if m.start() < pos:
+            continue
+        turn = _TURN_RE.search(msg_lower, m.end())
+        if not turn:
+            return None
+        kept.append(msg_lower[pos:m.start()])
+        pos = turn.start()
+    kept.append(msg_lower[pos:])
+    return " ".join(kept)
+
+
 def _detect(message: str, msg_lower: str) -> Optional[ToolIntent]:
     if not msg_lower.strip():
         return None
-    if _NEGATION_RE.search(msg_lower):
+    said = _outside_negations(msg_lower)
+    if said is None or not said.strip():
         return None
+    if said != msg_lower:
+        # A file named only inside "don't read X but…" is not asked for.
+        redirected = bool(_REDIRECT_RE.search(msg_lower))
+        message = msg_lower = said
+    else:
+        redirected = False
     reason = None
 
     if _YOUR_CODE_RE.search(msg_lower):
         reason = "asks about Blue's own code"
+    elif _FILES_OF_HIM_RE.search(msg_lower):
+        reason = "asks about the files he is made of"
     elif _THEIR_CODE_RE.search(msg_lower):
         # The speaker's own code, and no "your code" beside it.
         return None
@@ -145,7 +199,7 @@ def _detect(message: str, msg_lower: str) -> Optional[ToolIntent]:
                 extracted_params=_params(message, msg_lower, files))
         return None
 
-    if reason is None or not _ASK_RE.search(msg_lower):
+    if reason is None or not (_ASK_RE.search(msg_lower) or redirected):
         return None
     return ToolIntent(
         tool_name=TOOL,
