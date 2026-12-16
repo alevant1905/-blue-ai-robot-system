@@ -62,6 +62,40 @@ def _tool_head_eye_color(tool_name, tool_args):
     return json.dumps({"success": False, "error": "eye colour failed"})
 
 
+def _tool_propose_head_gesture(tool_name, tool_args):
+    """A robot designs a head gesture: stored as a PROPOSAL only
+    (blue/gestures.py). It plays nowhere until Alex approves it on /head;
+    the tool cannot add, change or enable a gesture itself, and writes
+    nothing but that pending entry. Kids are blocked upstream
+    (_KID_BLOCKED_TOOLS), email never offers it (mail._EMAIL_OWNER_EXCLUDE)."""
+    from blue import gestures
+
+    raw = {k: tool_args.get(k) for k in
+           ("name", "label", "cue", "frames", "duration", "size", "return_speed")
+           if tool_args.get(k) is not None}
+    try:
+        robot = bt._active_chat_robot() or "blue"
+    except Exception:
+        robot = "blue"
+    proposal, notes = gestures.propose_gesture(
+        raw, reason=str(tool_args.get("reason") or ""), by=robot)
+    if proposal is None:
+        print(f"   [GESTURE] proposal refused: {'; '.join(notes)}")
+        return json.dumps({"success": False,
+                           "error": "That gesture couldn't be stored: " + "; ".join(notes)})
+    g = proposal["gesture"]
+    print(f"   [OK] Gesture proposed by {robot}: {g['name']} ({g['cue']}, "
+          f"{len(g['frames'])} frames)")
+    return json.dumps({
+        "success": True,
+        "proposed": g["name"],
+        "status": "pending Alex's approval",
+        "adjusted": notes,
+        "note": ("Saved as a proposal. Nothing moves until Alex tries it and "
+                 "approves it on his /head page; tell him it is waiting there."),
+    })
+
+
 def _tool_play_music(tool_name, tool_args):
     query = tool_args.get("query", "")
     action = tool_args.get("action", "play")
@@ -827,6 +861,7 @@ def _tool_read_own_code(tool_name, tool_args):
 HANDLERS: Dict[str, Callable[..., Optional[str]]] = {
     "move_head": _tool_move_head,
     "head_eye_color": _tool_head_eye_color,
+    "propose_head_gesture": _tool_propose_head_gesture,
     "play_music": _tool_play_music,
     "control_music": _tool_control_music,
     "music_visualizer": _tool_music_visualizer,

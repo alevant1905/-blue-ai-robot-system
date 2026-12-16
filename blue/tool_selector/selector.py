@@ -23,6 +23,7 @@ from .detectors import (
     WeatherDetector,
     CalendarDetector,
     CodeDetector,
+    GestureDetector,
     ContactsDetector,
     NotesDetector,
     TimersDetector,
@@ -73,6 +74,10 @@ class ImprovedToolSelector:
         # Blue reading his own source (read_own_code). Who may use it is
         # decided at run time (blue/server/code_reader.permission).
         self.registry.register('code', CodeDetector(), enabled=True)
+
+        # A robot designing a head gesture (propose_head_gesture). It only
+        # stores a proposal; Alex approves it on /head (blue/gestures.py).
+        self.registry.register('gestures', GestureDetector(), enabled=True)
 
         # Disabled: these detectors return tool names with no handler implemented
         # self.registry.register('automation', AutomationDetector(), enabled=True)

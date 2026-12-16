@@ -58,7 +58,33 @@ HEAD_HTML = """<!DOCTYPE html>
         .expr-chip:hover { background:#dfecdf; }
         .expr-chip .x { display:inline-block; width:18px; height:18px; line-height:16px; text-align:center; border-radius:50%; background:rgba(0,0,0,0.08); color:var(--ink); font-size:0.82em; }
         .expr-chip .x:hover { background:rgba(0,0,0,0.18); }
+        /* Gestures */
+        .grow { display:grid; grid-template-columns: minmax(0,1.6fr) 104px 52px 104px auto; gap:10px; align-items:center; padding:8px 0; border-bottom:1px dashed var(--line); }
+        .grow:last-child { border-bottom:none; }
+        .gsub { color:var(--slate); font-size:0.8em; font-family:'IBM Plex Mono', monospace; }
+        .gcue { font-size:0.8em; background:#eef4ee; color:var(--ink); border:1px solid var(--sage); border-radius:12px; padding:2px 8px; text-align:center; white-space:nowrap; }
+        :root:not([data-theme="light"]) .gcue { background:var(--mg-glass2); }
+        .gen { display:inline-flex; align-items:center; gap:4px; font-size:0.85em; cursor:pointer; }
+        .grow input[type=range] { width:100%; accent-color:var(--forest); }
+        .gbtns { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+        .gbtns .btn { padding:5px 10px; }
+        .geditor { margin-top:14px; padding:14px; background:var(--cream); border:1px solid var(--line); border-radius:10px; }
+        .gform { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:10px; margin-bottom:12px; }
+        .gfield { display:flex; flex-direction:column; gap:3px; font-size:0.8em; color:var(--slate); }
+        .gfield input, .gfield select { font:inherit; font-size:1.1em; color:var(--ink); padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+        .gtablewrap { overflow-x:auto; }
+        .gframes { border-collapse:collapse; width:100%; font-size:0.85em; }
+        .gframes th { font-weight:500; color:var(--slate); text-align:left; padding:4px; white-space:nowrap; }
+        .gframes td { padding:3px 4px; }
+        .gframes input { width:62px; font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+        .gprop { padding:10px 0; border-bottom:1px dashed var(--line); }
+        .gprop:last-child { border-bottom:none; }
+        .greason { font-style:italic; margin:4px 0; }
+        .gnotes { color:#7a2e22; }
+        :root:not([data-theme="light"]) .gnotes { color:#f87171; }
         @media (max-width: 560px) {
+            .grow { grid-template-columns: 1fr 96px; }
+            .gform { grid-template-columns: 1fr 1fr; }
             .row { grid-template-columns: 90px 1fr 50px; }
             .row button.primary { grid-column: 1 / -1; }
             .pad, .pad-axes { width: 160px; } .pad { height: 160px; }
@@ -126,6 +152,25 @@ HEAD_HTML = """<!DOCTYPE html>
                 <button class="btn primary" id="savePoseBtn">Save current pose as…</button>
                 <button class="btn" id="demoBtn">Run demo (every motion)</button>
             </div>
+        </div>
+    </div>
+
+    <div class="card" id="gestureCard">
+        <h2>Gestures</h2>
+        <div class="sub">Short motions {{ head_robot_name }} plays while talking, each on the word that cues it: a nod when agreeing, a shake when disagreeing, a tilt on doubt or on a question asked. The gestures are shared by all the robots; how often they play is set per robot here.</div>
+        <div class="row" style="grid-template-columns: 130px 1fr 56px;"><span class="name">Per reply</span><input type="range" id="gPerReply" min="0" max="5" step="1" value="3"><span class="val" id="vGPerReply">3</span></div>
+        <div class="row" style="grid-template-columns: 130px 1fr 56px;"><span class="name">Least gap</span><input type="range" id="gMinGap" min="2" max="15" step="0.5" value="4"><span class="val" id="vGMinGap">4.0 s</span></div>
+        <div class="hint">At most this many gestures in one reply (0 = none), at least this many seconds apart. Whatever the replies ask for, a head never plays more than 8 a minute.</div>
+        <div class="hint" id="gDriverNote" style="display:none;">Casper has no head-tilt motor: on him a tilt plays as a small turn with an eye glance.</div>
+        <div id="gestureList" style="margin-top:8px;"></div>
+        <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn primary" id="newGestureBtn">New gesture</button>
+        </div>
+        <div id="gestureEditor" class="geditor" style="display:none;"></div>
+        <div id="proposalBox" style="display:none; margin-top:14px; padding-top:10px; border-top:1px dashed var(--line);">
+            <h2>Proposed by the robots</h2>
+            <div class="sub">Gestures a robot designed and asked you to approve. A proposal plays nowhere, except on your Try button, until you approve it.</div>
+            <div id="proposalList"></div>
         </div>
     </div>
 
@@ -363,6 +408,55 @@ class OhbotSerialDriver {
     if(['happy','sad','surprised','curious','neutral','wink'].indexOf(name)>=0) return this.expression(name);
     return false;
   }
+  // ---- gestures (mirror blue/head.py play_gesture / _gesture_run) ----
+  // The library comes with the calibration (/head/<head>/state "gestures"),
+  // already fitted to this head. A reply gesture (reply=true) must be enabled
+  // and respects the head's minimum gap and per-minute cap.
+  gesture(name, reply){
+    var lib=(this.calib&&this.calib.gestures)||[], g=null;
+    for(var i=0;i<lib.length;i++){ if(lib[i]&&lib[i].name===name){ g=lib[i]; break; } }
+    if(!g) return false;
+    return this.playGesture(g, reply);
+  }
+  playGesture(g, reply){
+    if(!g||!Array.isArray(g.frames)||!g.frames.length) return false;
+    var now=Date.now();
+    if(reply){
+      if(g.enabled===false) return false;
+      if(!(Number(this._cal('gesture_max_per_reply',3))>0)) return false;
+      var gap=Number(this._cal('gesture_min_gap',4));
+      this._replyGestures=(this._replyGestures||[]).filter(function(t){ return now-t<60000; });
+      var last=this._replyGestures[this._replyGestures.length-1];
+      if(last && now-last<(gap-0.6)*1000) return false;
+      if(this._replyGestures.length>=8) return false;
+      this._replyGestures.push(now);
+    }
+    this.gestureToken=(this.gestureToken||0)+1; var my=this.gestureToken, self=this;
+    var size=_clip(Number(g.size||1),0.3,1.5), dur=_clip(Number(g.duration||1.5),0.3,4), rs=_clip(Number(g.return_speed||4),1,10);
+    this.gestureUntil=now+(dur+0.3)*1000;
+    if(!this._gestureHeld) this._gestureHeld={};
+    (async function(){
+      var prev=0;
+      for(var i=0;i<g.frames.length;i++){
+        var fr=g.frames[i]||{}, t=Number(fr.t||0), w=t-prev;
+        if(w>0) await _sleepS(w);
+        prev=Math.max(prev,t);
+        if(self.closed||self.gestureToken!==my) return;
+        var pose=fr.pose||{};
+        for(var k in pose){
+          var m=Number(k); if(m===TOPLIP||m===BOTTOMLIP||isNaN(m)) continue;   // the lips are lip-sync's
+          self._gestureHeld[m]=true;
+          self.move(m, self.center(m)+Number(pose[k])*size, Number(fr.speed||5));
+        }
+      }
+      if(dur-prev>0) await _sleepS(dur-prev);
+      if(self.closed||self.gestureToken!==my) return;
+      for(var k2 in self._gestureHeld){ var m2=Number(k2); self.move(m2,self.center(m2),rs); }
+      self._gestureHeld={}; self.gestureUntil=Date.now()+150;
+    })();
+    return true;
+  }
+  _gestureHolds(m){ return !!(this._gestureHeld&&this._gestureHeld[m]); }
   lipRelax(){ this.lipToken++; this.lipActive=false; this._write('d0'+TOPLIP+'\\n'); this._write('d0'+BOTTOMLIP+'\\n'); return true; }
   lipTest(){
     this.lipToken++; var my=this.lipToken; this.lipActive=true; this._detachExcluded(); this.busyUntil=Date.now()+3000; var self=this;
@@ -406,12 +500,13 @@ class OhbotSerialDriver {
   _autoEnabled(){ return this._cal('auto_movement',true)!==false; }
   async _doIdleMotion(){
     var r=_IDLE_RECIPES[Math.floor(Math.random()*_IDLE_RECIPES.length)];
+    // A gesture that started meanwhile keeps its motors: don't snap them back.
     if(r[0]==='blink'){
-      var c=this.center(LIDBLINK); this.move(LIDBLINK,0,10); await _sleepS(0.10); this.move(LIDBLINK,c,10);
+      var c=this.center(LIDBLINK); this.move(LIDBLINK,0,10); await _sleepS(0.10); if(!this._gestureHolds(LIDBLINK)) this.move(LIDBLINK,c,10);
     } else {
       var sp=r[1], motor=sp[0], choices=sp[1], speed=sp[2], hmin=sp[3], hmax=sp[4];
       var cc=this.center(motor), off=choices[Math.floor(Math.random()*choices.length)];
-      this.move(motor, cc+off*this._ampMult(), speed); await _sleepS(_rand(hmin,hmax)); this.move(motor, cc, speed);
+      this.move(motor, cc+off*this._ampMult(), speed); await _sleepS(_rand(hmin,hmax)); if(!this._gestureHolds(motor)) this.move(motor, cc, speed);
     }
   }
   async _autoLoop(){
@@ -420,7 +515,8 @@ class OhbotSerialDriver {
       var rg=this._intervalRange(); await _sleepS(_rand(rg[0],rg[1]));
       if(this.closed) break;
       try{
-        if(this.lipActive){ await this._doIdleMotion(); }
+        if(Date.now()<(this.gestureUntil||0)){ /* a gesture has the head */ }
+        else if(this.lipActive){ await this._doIdleMotion(); }
         else if(this._autoEnabled() && Date.now()>=this.busyUntil){ await this._doIdleMotion(); }
       }catch(e){}
     }
@@ -499,6 +595,9 @@ function testNod(headName){ var drv=LOCAL_DRIVERS[headName]; if(drv) drv.nod(); 
 // handled it (the caller then skips the PC-server POST).
 function localHeadLip(headName, frames){ var d=LOCAL_DRIVERS[headName]; if(!d) return false; d.playLipSequence(frames); return true; }
 function localHeadLipStop(headName){ var d=LOCAL_DRIVERS[headName]; if(!d) return false; d.lipStop(); return true; }
+// Reply gestures (chat/duet/banter): true when a head on THIS device took it,
+// played or capped — the caller then skips the server.
+function localHeadGesture(headName, name, reply){ var d=LOCAL_DRIVERS[headName]; if(!d) return false; d.gesture(name, !!reply); return true; }
 // Movement/test verbs used by the calibration page. Returns true if handled
 // locally (skip the server); false for persistence/read verbs (hit the server).
 function localHeadControl(headName, url, body){
@@ -512,6 +611,7 @@ function localHeadControl(headName, url, body){
   if(url==='/head/reset'){ d.reset(); return true; }
   if(url==='/head/demo'){ d.nodYes(2); return true; }
   if(url==='/head/expression'){ d.applyExpression(body.name); return true; }
+  if(url==='/head/gesture'){ if(body.gesture) d.playGesture(body.gesture,false); else d.gesture(body.name,!!body.reply); return true; }
   return false;
 }
 window.addEventListener('beforeunload', function(){ try{ for(var k in LOCAL_DRIVERS){ if(LOCAL_DRIVERS[k]) LOCAL_DRIVERS[k].lipStop(); } }catch(e){} });

@@ -1642,7 +1642,6 @@ from blue import lm_model as _lm_model   # names a model when none is loaded (Bi
 from blue import model_settings as _model_settings   # thinking + context, set from the chat page
 from blue import model_servers as _model_servers     # LM Studio, Bionic or Basalt, picked on the chat page
 from blue.mood_eyes import mood_eye_color
-from blue.agreement import agreement_gesture
 # Every call to the single local model goes through this gate, so a background
 # reflection and the user's live question cannot run against it at once.
 from blue.llm_coordinator import llm_slot
@@ -2025,7 +2024,10 @@ _KID_BLOCKED_TOOLS = {"play_music", "control_music", "music_visualizer",
                       # background extractor already refuses other speakers.
                       "remember_fact",
                       # Blue's source names the household; Alex's alone.
-                      "read_own_code"}
+                      "read_own_code",
+                      # A gesture proposal waits on Alex's /head page;
+                      # designing one is a conversation with him.
+                      "propose_head_gesture"}
 
 
 @app.before_request
@@ -8094,7 +8096,9 @@ ROBOTS = {
         "embodiment_line": (
             "your physical form is an eight-motor Ohbot robot head — motors "
             "that move your head, eyes and lips; RGB eye LEDs that automatically "
-            "shift color to match the mood of what you're saying; a camera to "
+            "shift color to match the mood of what you're saying; a head that "
+            "nods, shakes or tilts by itself on the words where you agree, "
+            "disagree, doubt or ask something; a camera to "
             "see; and a speaker to talk"
         ),
         # Follows the shared "you can be carried" sentence in EMBODIMENT.
@@ -8140,6 +8144,8 @@ ROBOTS = {
             "your physical form is an eight-motor Ohbot Xyloh robot head — "
             "motors that move your head, eyes and lips; RGB eye LEDs that "
             "automatically shift color to match the mood of what you're saying; "
+            "a head that nods, shakes or tilts by itself on the words where you "
+            "agree, disagree, doubt or ask something; "
             "a camera to see; and a speaker to talk"
         ),
         "voice_lang_pref": "en",
@@ -8176,7 +8182,9 @@ ROBOTS = {
         "relationship_desc": "the compact, curious newcomer",
         "embodiment_line": (
             "your physical form is a compact three-servo Ohbot Picoh — motors "
-            "that turn and nod your head and move your single jaw; LED-matrix "
+            "that turn and nod your head and move your single jaw (your head "
+            "nods, shakes or turns by itself on the words where you agree, "
+            "disagree, doubt or ask something); LED-matrix "
             "eyes whose pupils, shapes, and blinks animate; a coloured base light "
             "that shifts with the mood of what you're saying. The Picoh itself "
             "has no built-in camera or speaker: you see through the workstation's "
@@ -16509,11 +16517,18 @@ def chat_completions():
                 # A failure line is not Blue's mood and gets no nod or shake.
                 if _reply_text and not response.get("blue_error"):
                     response["eye_mood"] = mood_eye_color(_reply_text)
-                    # Nod on a strong agreement opener, shake on a strong
-                    # disagreement — the chat page fires it as speech starts.
-                    _gesture = agreement_gesture(_reply_text)
-                    if _gesture:
-                        response["head_gesture"] = _gesture
+                    # Head gestures timed to the words that cue them: a nod
+                    # on an agreeing opener, a shake on a disagreeing one,
+                    # a tilt on doubt or a question (blue/gestures.py),
+                    # capped per reply by the head's own settings. The chat
+                    # page plays them against the speech, like the lips.
+                    # (reply_gestures never raises.)
+                    _plan = blue_head.reply_gestures(
+                        _robot_cfg(robot).get("head", robot), _reply_text)
+                    if _plan:
+                        response["head_gestures"] = _plan
+                        print("   [GESTURE] " + ", ".join(
+                            f"{p['name']}@{p['at']:.1f}s" for p in _plan))
         except Exception as _eye_e:
             log.warning(f"[EYES] mood colour failed: {_eye_e}")
 

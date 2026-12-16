@@ -24,6 +24,7 @@ instance, so every existing `blue_head.*` call site keeps working unchanged.
 """
 
 from blue.logs import swallowed as _swallowed
+from blue import gestures as _gestures
 import importlib.util
 import json
 import os
@@ -314,6 +315,14 @@ _LIP_REST_RELAX_SEC = 2.0
 # that head's limit (the mouth just moves a little more gently, same range).
 _LIP_FLAP_SPEED = 10.0
 
+# Reply gestures (blue/gestures.py) a head will play in any 60 s, whatever
+# the per-reply plans ask for: the backstop against bobbing constantly when
+# replies come quickly, two pages are open, or a plan is sent twice.
+_GESTURES_PER_MINUTE = 8
+# Browser timers drift a little; a reply gesture this much early against the
+# head's minimum gap still counts as on time.
+_GESTURE_GAP_SLACK = 0.6
+
 # Recipe table for idle motions. Blinks are listed twice because they're a
 # natural high-frequency motion; the others get one slot each. Each non-blink
 # entry is (motor, [possible offsets], speed, hold_min, hold_max). The offsets
@@ -386,9 +395,21 @@ class RobotHead:
             # on the way out. Per-head so a board with correctly-ordered LEDs
             # can turn it off in its calibration file.
             "eye_swap_rg": True,
+            # Reply gestures (blue/gestures.py): how many one reply may play
+            # (0 = none) and the least time between two of them, seconds.
+            "gesture_max_per_reply": _gestures.DEFAULT_MAX_PER_REPLY,
+            "gesture_min_gap": _gestures.DEFAULT_MIN_GAP,
         }
 
         self._busy_until = 0.0      # Unix time; idle loop skips if now < this.
+        # Gesture player state. _gesture_until keeps the idle loop off the
+        # head while a gesture plays; _gesture_held = motors a gesture has
+        # moved off rest and still owns (the idle loop leaves them alone).
+        self._gesture_token = 0
+        self._gesture_until = 0.0
+        self._gesture_held = set()
+        self._gesture_thread = None
+        self._reply_gesture_times = []   # when recent reply gestures started
         # Last commanded position per motor — read by current_pose().
         self._last_pos = {
             m: float(self.factory_centers.get(m, _DEFAULT_CENTER))
@@ -441,6 +462,18 @@ class RobotHead:
                         self._calibration["lip_speed"] = float(_clip(float(data["lip_speed"]), 1.0, 10.0))
                     except Exception:
                         _swallowed()
+                if "gesture_max_per_reply" in data:
+                    try:
+                        self._calibration["gesture_max_per_reply"] = int(_clip(
+                            int(data["gesture_max_per_reply"]), 0, _gestures.MAX_PER_REPLY_LIMIT))
+                    except Exception:
+                        _swallowed()
+                if "gesture_min_gap" in data:
+                    try:
+                        self._calibration["gesture_min_gap"] = float(_clip(
+                            float(data["gesture_min_gap"]), *_gestures.MIN_GAP_RANGE))
+                    except Exception:
+                        _swallowed()
                 md = str(data.get("lip_drive", "")).strip().lower()
                 if md in ("both", "top", "bottom", "jaw"):
                     self._calibration["lip_drive"] = "bottom" if md == "jaw" else md
@@ -473,6 +506,10 @@ class RobotHead:
                 "idle_frequency": float(self._calibration.get("idle_frequency", 7)),
                 "idle_amplitude": float(self._calibration.get("idle_amplitude", 5)),
                 "hf_sensitivity": float(self._calibration.get("hf_sensitivity", 5)),
+                "gesture_max_per_reply": int(self._calibration.get(
+                    "gesture_max_per_reply", _gestures.DEFAULT_MAX_PER_REPLY)),
+                "gesture_min_gap": float(self._calibration.get(
+                    "gesture_min_gap", _gestures.DEFAULT_MIN_GAP)),
                 "custom_expressions": {
                     nm: {str(k): float(v) for k, v in pose.items()}
                     for nm, pose in (self._calibration.get("custom_expressions") or {}).items()
@@ -504,6 +541,14 @@ class RobotHead:
             "idle_frequency": float(self._calibration.get("idle_frequency", 7)),
             "idle_amplitude": float(self._calibration.get("idle_amplitude", 5)),
             "hf_sensitivity": float(self._calibration.get("hf_sensitivity", 5)),
+            "gesture_max_per_reply": int(self._calibration.get(
+                "gesture_max_per_reply", _gestures.DEFAULT_MAX_PER_REPLY)),
+            "gesture_min_gap": float(self._calibration.get(
+                "gesture_min_gap", _gestures.DEFAULT_MIN_GAP)),
+            # The gesture library as THIS head plays it (Casper's tilts
+            # already turned into turn + eye glance), for the Web Serial
+            # driver, which plays them itself.
+            "gestures": self._gestures_for_this_head(),
             "available": self._available,
             "current_pose": self.current_pose(),
             "builtin_expressions": sorted(_EXPRESSIONS.keys()),
@@ -1052,6 +1097,138 @@ class RobotHead:
         finally:
             self._busy_until = time.time() + 0.3
 
+    # ---- Gestures (blue/gestures.py) ----------------------------------------
+    # A gesture is a few timed key poses (offsets from the calibrated rest),
+    # then back to rest. It never moves the lips, so lip-sync runs on beside
+    # it; the idle loop stands aside while one plays (_gesture_until) and
+    # leaves the motors a gesture holds where the gesture put them.
+
+    def set_gesture_params(self, max_per_reply=None, min_gap=None) -> bool:
+        """Per-head reply-gesture settings. Persists. None leaves one alone."""
+        if max_per_reply is not None:
+            self._calibration["gesture_max_per_reply"] = int(_clip(
+                int(float(max_per_reply)), 0, _gestures.MAX_PER_REPLY_LIMIT))
+        if min_gap is not None:
+            self._calibration["gesture_min_gap"] = float(_clip(
+                float(min_gap), *_gestures.MIN_GAP_RANGE))
+        self._save_calibration()
+        return True
+
+    def _gestures_for_this_head(self):
+        out = []
+        try:
+            for g in _gestures.library():
+                frames = _gestures.adapt_frames(g, self.supported_motors)
+                if not frames:
+                    continue
+                item = _gestures.to_json(dict(g, frames=frames))
+                out.append(item)
+        except Exception as e:
+            _log(f"[{self.name}] gesture library unreadable: {e!r}")
+        return out
+
+    def reply_gesture_plan(self, text: str):
+        """The gestures to play while this robot speaks `text`, under this
+        head's cap: [{"name", "at", "cue"}], "at" in seconds at voice rate 1.
+        Needs no board — a head on another device's USB plays the plan too."""
+        try:
+            return _gestures.plan_reply_gestures(
+                text,
+                max_per_reply=self._calibration.get(
+                    "gesture_max_per_reply", _gestures.DEFAULT_MAX_PER_REPLY),
+                min_gap=self._calibration.get(
+                    "gesture_min_gap", _gestures.DEFAULT_MIN_GAP))
+        except Exception as e:
+            _log(f"[{self.name}] gesture plan failed: {e!r}")
+            return []
+
+    def _reply_gesture_refusal(self, now: float):
+        """Why a reply gesture may not play right now, or None."""
+        if int(self._calibration.get("gesture_max_per_reply", 0)) <= 0:
+            return "gestures are off for this head"
+        gap = float(self._calibration.get("gesture_min_gap", _gestures.DEFAULT_MIN_GAP))
+        recent = [t for t in self._reply_gesture_times if now - t < 60.0]
+        self._reply_gesture_times = recent
+        if recent and now - recent[-1] < gap - _GESTURE_GAP_SLACK:
+            return "too soon after the last gesture"
+        if len(recent) >= _GESTURES_PER_MINUTE:
+            return "the per-minute cap is reached"
+        return None
+
+    def play_gesture(self, name=None, gesture=None, reply: bool = False) -> dict:
+        """Play a gesture by name (from the library) or an inline one (the
+        /head editor's Try button). Returns at once; the motion runs on a
+        thread. `reply=True` is a gesture cued by speech: it must be enabled
+        and is held to the head's cap. A new gesture takes over from one
+        still playing.
+
+        Returns {"ok", "played", "reason"}."""
+        if gesture is not None:
+            g, _notes = _gestures.normalize_gesture(gesture)
+        else:
+            g = _gestures.find(name)
+        if g is None:
+            return {"ok": False, "played": False, "reason": "unknown gesture"}
+        if reply and not g.get("enabled", True):
+            return {"ok": True, "played": False, "reason": "gesture is switched off"}
+        if not self.init():
+            return {"ok": False, "played": False, "reason": "head not connected"}
+        frames = _gestures.adapt_frames(g, self.supported_motors)
+        if not frames:
+            return {"ok": False, "played": False, "reason": "this head has none of its motors"}
+        now = time.time()
+        if reply:
+            refusal = self._reply_gesture_refusal(now)
+            if refusal:
+                return {"ok": True, "played": False, "reason": refusal}
+            self._reply_gesture_times.append(now)
+        self._gesture_token += 1
+        token = self._gesture_token
+        duration = float(g.get("duration", 1.5))
+        self._gesture_until = now + duration + 0.3
+        self._gesture_thread = threading.Thread(
+            target=self._gesture_run,
+            args=(token, frames, duration, float(g.get("size", 1.0)),
+                  float(g.get("return_speed", 4.0))),
+            name=f"{self.name}-gesture-{g['name']}", daemon=True)
+        self._gesture_thread.start()
+        return {"ok": True, "played": True, "reason": "", "name": g["name"]}
+
+    def _gesture_run(self, token, frames, duration, size, return_speed):
+        """Play the key poses on their times, hold, then put back at rest
+        every motor a gesture still holds — including ones an earlier
+        gesture this one took over from had moved."""
+        played_until = 0.0
+        try:
+            for fr in frames:
+                wait = float(fr["t"]) - played_until
+                if wait > 0:
+                    time.sleep(wait)
+                played_until = max(played_until, float(fr["t"]))
+                if self._gesture_token != token or not self._available:
+                    return
+                for motor, off in fr["pose"].items():
+                    m = int(motor)
+                    if m in (TOPLIP, BOTTOMLIP) or m not in self.supported_motors:
+                        continue
+                    self._gesture_held.add(m)
+                    self._move_internal(m, self.center(m) + float(off) * size,
+                                        speed=float(fr.get("speed", 5.0)))
+            wait = duration - played_until
+            if wait > 0:
+                time.sleep(wait)
+        except Exception as e:
+            _log(f"[{self.name}] gesture error: {e!r}")
+        finally:
+            if self._gesture_token == token:
+                for m in sorted(self._gesture_held):
+                    self._move_internal(m, self.center(m), speed=return_speed)
+                self._gesture_held.clear()
+                self._gesture_until = time.time() + 0.15
+
+    def gesture_active(self) -> bool:
+        return time.time() < self._gesture_until
+
     # ---- Lip flap during browser-side speech -------------------------------
 
     def _set_mouth(self, openness: float) -> None:
@@ -1257,22 +1434,28 @@ class RobotHead:
         self._save_calibration()
         return True
 
+    def _idle_return(self, motor, speed):
+        """Put an idle-moved motor back at rest — unless a gesture started
+        meanwhile and now holds it, which would be snapped out of its pose."""
+        if motor in self._gesture_held:
+            return
+        self._move_internal(motor, self.center(motor), speed=speed)
+
     def _nudge(self, motor, offset, speed, hold_min, hold_max):
         """Offset a motor from its calibrated rest, hold briefly, return to rest.
         The offset is scaled by the idle amplitude slider."""
         c = self.center(motor)
         self._move_internal(motor, c + offset * self._idle_amp_mult(), speed=speed)
         time.sleep(random.uniform(hold_min, hold_max))
-        self._move_internal(motor, c, speed=speed)
+        self._idle_return(motor, speed)
 
     def _do_idle_motion(self):
         """Pick one small, natural-looking motion (scaled by amplitude slider)."""
         kind, spec = random.choice(_IDLE_RECIPES)
         if kind == "blink":
-            c = self.center(LIDBLINK)
             self._move_internal(LIDBLINK, 0.0, speed=10)
             time.sleep(0.10)
-            self._move_internal(LIDBLINK, c, speed=10)
+            self._idle_return(LIDBLINK, 10)
         else:
             motor, choices, speed, hold_min, hold_max = spec
             self._nudge(motor, random.choice(choices), speed, hold_min, hold_max)
@@ -1292,6 +1475,8 @@ class RobotHead:
             try:
                 if not self._available or not self.auto_enabled():
                     continue   # idle motion off -> head stays still, even while talking
+                if self.gesture_active():
+                    continue   # a gesture has the head; idle motion would blur it
                 if self._lip_active:
                     self._do_idle_motion()  # talking: gesture along (interval already tightened)
                 elif time.time() >= self._busy_until:
@@ -1570,10 +1755,9 @@ class PicohHead(RobotHead):
     def _do_idle_motion(self):
         kind, spec = random.choice(self._IDLE_RECIPES)
         if kind == "blink":
-            c = self.center(LIDBLINK)
             self._move_internal(LIDBLINK, 0.0, speed=10)
             time.sleep(0.10)
-            self._move_internal(LIDBLINK, c, speed=10)
+            self._idle_return(LIDBLINK, 10)
             return
         motor, choices, speed, hold_min, hold_max = spec
         self._nudge(motor, random.choice(choices), speed, hold_min, hold_max)
@@ -1604,6 +1788,18 @@ def get_head(name) -> RobotHead:
 
 def all_heads():
     return dict(_ROBOTS)
+
+
+def reply_gestures(head_name, text):
+    """The gesture plan for a reply spoken by this head's robot (see
+    RobotHead.reply_gesture_plan). Pages schedule it against the speech.
+    Never raises: a reply goes out with or without its gestures."""
+    try:
+        plan = getattr(get_head(head_name), "reply_gesture_plan", None)
+        return list(plan(text) or []) if callable(plan) else []
+    except Exception as e:
+        _log(f"gesture plan for {head_name} failed: {e!r}")
+        return []
 
 
 def close_all():

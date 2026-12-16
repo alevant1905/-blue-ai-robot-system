@@ -315,8 +315,10 @@
                 // Tint Blue's eyes to the mood of this reply (server-computed),
                 // then speak — the eyes revert to rest when he finishes talking.
                 try { applyEyeMood(data && data.eye_mood, (reply.match(/\S+/g) || []).length); } catch (e) {}
-                // Nod / shake his head at the start if he strongly agrees / disagrees.
-                try { doHeadGesture(data && data.head_gesture); } catch (e) {}
+                // Head gestures timed to the words that cue them (a nod on
+                // agreement, a tilt on doubt or a question): they start with
+                // the voice, or now when replies are silent.
+                try { queueReplyGestures(data && data.head_gestures); } catch (e) {}
                 speak(reply);
                 messagesEl.scrollTop = messagesEl.scrollHeight;
                 apiMessages.push({ role: 'assistant', content: reply });
@@ -466,6 +468,10 @@
         }
 
         function cancelNeuralAudio() {
+            // Every path that cuts speech off comes through here (barge-in,
+            // "stop", speech off, a new reply): the rest of the gesture plan
+            // goes with it.
+            try { cancelGesturePlan(); } catch (e) {}
             _neuralGeneration++;
             if (_neuralAbort) { try { _neuralAbort.abort(); } catch (e) {} _neuralAbort = null; }
             if (_neuralAudio) {
@@ -697,6 +703,61 @@
             } catch (e) {}
         }
 
+        // ===== Reply gestures: the server reads the reply for cues and sends
+        // data.head_gestures = [{name, at}], "at" = seconds into the speech at
+        // voice rate 1 (blue/gestures.py). The plan starts when the voice
+        // starts and is cancelled when he is cut off; on a natural end, a
+        // gesture due within GESTURE_GRACE_MS still plays — the tilt on his
+        // closing question lands as he finishes asking it. The head enforces
+        // its own cap, so a doubled plan can't make him bob.
+        const GESTURE_GRACE_MS = 1500;
+        let _gestureTimers = [], _gesturePlanId = 0;
+        let _queuedGestures = null, _queuedGesturesAt = 0;
+        function playReplyGesture(name) {
+            if (isVilda || !name) return;
+            try {
+                if (typeof localHeadGesture === 'function' && localHeadGesture(ROBOT.head, name, true)) return;
+                fetch('/head/' + ROBOT.head + '/gesture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, reply: true }) });
+            } catch (e) {}
+        }
+        function cancelGesturePlan(planId, graceMs) {
+            if (planId !== undefined && planId !== _gesturePlanId) return;
+            const keepUntil = Date.now() + (graceMs || 0);
+            _gestureTimers = _gestureTimers.filter(function (t) {
+                if (t.due <= keepUntil) return true;
+                clearTimeout(t.handle);
+                return false;
+            });
+        }
+        function startGesturePlan(plan, rate) {
+            cancelGesturePlan();
+            const id = ++_gesturePlanId;
+            if (isVilda || !plan || !plan.length) return id;
+            const r = (rate > 0) ? rate : 1.0;
+            plan.slice(0, 5).forEach(function (g) {
+                if (!g || !g.name) return;
+                const ms = Math.max(0, (Number(g.at) || 0) / r * 1000);
+                _gestureTimers.push({ due: Date.now() + ms,
+                                      handle: setTimeout(function () { playReplyGesture(g.name); }, ms) });
+            });
+            return id;
+        }
+        function queueReplyGestures(plan) {
+            _queuedGestures = null;
+            if (isVilda || !plan || !plan.length) return;
+            // Silent replies: play along the estimated reading from now.
+            if (!speakOn) { startGesturePlan(plan, 1.0); return; }
+            _queuedGestures = plan;
+            _queuedGesturesAt = Date.now();
+        }
+        // The plan for the speech that is starting — only if it was queued
+        // for THIS reply (a reminder spoken later must not inherit it).
+        function takeQueuedGestures() {
+            const plan = (_queuedGestures && Date.now() - _queuedGesturesAt < 30000) ? _queuedGestures : null;
+            _queuedGestures = null;
+            return plan;
+        }
+
         // Called by name in hands-free wake mode: answer the call with a single
         // nod the moment the name lands, the way the panel acknowledges a robot
         // before it starts thinking. Nothing waits on it — the nod goes out
@@ -725,7 +786,8 @@
                 // (jaw moves on words, closes on gaps), fired once on the first
                 // chunk's start; fire-and-forget — a no-op if no head.
                 const _lipFrames = (!isVilda) ? buildLipFrames(msg, rate) : null;
-                let _started = false;
+                const _gesturePlan = takeQueuedGestures();
+                let _started = false, _planId;
                 const _onFirstStart = function () {
                     if (_started) return;
                     _started = true;
@@ -734,11 +796,15 @@
                     if (!isVilda && !localHeadLip(ROBOT.head, _lipFrames)) {
                         try { fetch('/head/' + ROBOT.head + '/lip-seq', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ frames: _lipFrames }) }); } catch (e) {}
                     }
+                    if (_gesturePlan) _planId = startGesturePlan(_gesturePlan, rate);
                 };
-                const _spokenDone = function () {
+                const _spokenDone = function (ev) {
                     // Fires per chunk: only finish when the whole queued reply
                     // is done (or was cancelled) — not between chunks.
                     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+                    // Cut off (an error event: interrupted/cancelled) drops the
+                    // rest of the plan; a natural end lets an imminent one land.
+                    if (_planId !== undefined) cancelGesturePlan(_planId, (ev && ev.type === 'end') ? GESTURE_GRACE_MS : 0);
                     bargeInRecogStop();
                     setFaceState('');
                     revertEyes();   // back to the calm rest colour once he's done talking
@@ -774,7 +840,8 @@
             _neuralAbort = controller;
             const rate = (isVilda ? 0.95 : 1.0) * ((ROBOT && ROBOT.voiceRate) || 1.0);
             const pitch = (ROBOT && ROBOT.voicePitch) || 1.0;
-            let started = false;
+            const gesturePlan = previewOnly ? null : takeQueuedGestures();
+            let started = false, planId;
             // A voice preview is one short sample — synthesise it whole. A real
             // reply is split so the first sentence can start while the rest is
             // still being rendered.
@@ -788,6 +855,7 @@
                     _neuralObjectUrl = '';
                 }
                 if (!previewOnly && started) {
+                    if (planId !== undefined) cancelGesturePlan(planId, GESTURE_GRACE_MS);
                     bargeInRecogStop();
                     setFaceState('');
                     revertEyes();
@@ -832,6 +900,7 @@
                             started = true;
                             setFaceState('talking');
                             bargeInRecogStart();
+                            if (gesturePlan) planId = startGesturePlan(gesturePlan, rate);
                         }
                         if (!isVilda) {
                             const frames = buildLipFrames(text, rate);

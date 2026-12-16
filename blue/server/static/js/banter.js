@@ -216,25 +216,40 @@ function headMood(cfg,mood){
 function headRest(cfg){
   headMood(cfg,{r:0,g:0,b:0,name:'neutral',expression:'neutral'});
 }
-function headGesture(cfg,gesture){
-  if(!gesture)return;const body={action:gesture,times:2};
-  if(localCall('localHeadControl',[cfg.head,'/head/action',body]))return;
+// Head gestures timed to the line: head_gestures = [{name, at}] from the
+// server ("at" = seconds at voice rate 1, blue/gestures.py), scheduled from
+// the first word; the returned stop() drops the rest when the line ends
+// (one due within graceMs still lands). The head caps them itself.
+function headGestureOne(cfg,name){
+  if(localCall('localHeadGesture',[cfg.head,name,true]))return;
   if(!DRIVES_SERVER_HEADS)return;
-  fetch('/head/'+cfg.head+'/action',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(body)}).catch(()=>{});
+  fetch('/head/'+cfg.head+'/gesture',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:name,reply:true})}).catch(()=>{});
+}
+function headGesture(cfg,plan,rate){
+  let timers=[];
+  if(!Array.isArray(plan)||!plan.length)return()=>{};
+  const r=rate>0?rate:1;
+  plan.slice(0,5).forEach(g=>{
+    if(!g||!g.name)return;
+    const ms=Math.max(0,(Number(g.at)||0)/r*1000);
+    timers.push({due:Date.now()+ms,h:setTimeout(()=>headGestureOne(cfg,g.name),ms)});
+  });
+  return graceMs=>{const keep=Date.now()+(graceMs||0);timers.forEach(t=>{if(t.due>keep)clearTimeout(t.h);});timers=[];};
 }
 function speakAs(cfg,text,el,mood,gesture){
   return new Promise(resolve=>{
     const spoken=cleanSpeech(text),rate=voiceRate(cfg.id),frames=lipFrames(spoken,rate);
     const estimate=frames.reduce((sum,frame)=>sum+frame[1],0)*1000;
-    let done=false,started=false,keepAlive=null;
+    let done=false,started=false,keepAlive=null,stopGestures=null;
     const embody=()=>{
       if(started)return;started=true;el.classList.add('speaking');
-      headLip(cfg,frames);headMood(cfg,mood);headGesture(cfg,gesture);
+      headLip(cfg,frames);headMood(cfg,mood);stopGestures=headGesture(cfg,gesture,rate);
     };
     const finish=()=>{
       if(done)return;done=true;if(activeFinish===finish)activeFinish=null;
       if(keepAlive)clearInterval(keepAlive);stopAudioOnly();
+      if(stopGestures){stopGestures(1500);stopGestures=null;}
       if(started){headLipStop(cfg);headRest(cfg);el.classList.remove('speaking');}
       resolve();
     };
@@ -399,7 +414,7 @@ async function runBanter(){
     }
     const el=addTurn(cfg,data.text);history.push({speaker:speaker,text:data.text});
     setStatus(cfg.name+' is speaking…');
-    await speakAs(cfg,data.text,el,data.eye_mood,data.head_gesture);
+    await speakAs(cfg,data.text,el,data.eye_mood,data.head_gestures);
   }
   if(running){
     running=false;await endSession();startBtn.disabled=false;pauseBtn.disabled=true;stopBtn.disabled=true;

@@ -30,7 +30,6 @@ from flask import Response, jsonify, render_template_string, request
 from werkzeug.utils import secure_filename
 
 from blue import head as blue_head
-from blue.agreement import agreement_gesture
 from blue.llm_coordinator import llm_slot
 from blue.mood_eyes import mood_eye_color
 from blue.server.pages.banter import BANTER_HTML
@@ -1444,7 +1443,9 @@ def register(app) -> None:
             "turnIndex": turn_index,
             "eye_mood": mood_eye_color(text),
         }
-        gesture = agreement_gesture(text)
-        if gesture:
-            response["head_gesture"] = gesture
+        # Head gestures timed to the words that cue them (blue/gestures.py),
+        # capped by the speaker's own head settings.
+        plan = blue_head.reply_gestures(cfg.get("head", speaker), text)
+        if plan:
+            response["head_gestures"] = plan
         return jsonify(response)

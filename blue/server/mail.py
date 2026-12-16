@@ -802,7 +802,9 @@ _EMAIL_SAFE_TOOL_NAMES = {
 # read_own_code: Blue's source is for Alex's chat only. A reply quoting it
 # would leave the house by mail, and an owner-verified message is still one
 # a web page read earlier in the same loop could have steered.
-_EMAIL_OWNER_EXCLUDE = {"auto_reply_emails", "read_own_code"}
+# propose_head_gesture: a gesture is designed with Alex in the chat, where he
+# can try it; a mail turn has nobody at the head.
+_EMAIL_OWNER_EXCLUDE = {"auto_reply_emails", "read_own_code", "propose_head_gesture"}
 
 # What a reply to anyone but Alex says about the household: nothing. The
 # reply is written without his memory or Blue's self-profile, so there is

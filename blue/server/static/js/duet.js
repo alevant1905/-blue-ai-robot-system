@@ -659,14 +659,27 @@ function headEyeSet(cfg,r,g,b){
 }
 function headEye(cfg,mood){ if(mood) headEyeSet(cfg,mood.r,mood.g,mood.b); }
 function headEyeRest(cfg){ headEyeSet(cfg,0,0,0); }
-// Nod (nod_yes) on strong agreement, shake (shake_no) on strong disagreement,
-// as the robot starts its turn — same local-else-server routing as the lips.
-function headGesture(cfg,gesture){
-  if(!gesture) return;
-  var body={action:gesture,times:2};
-  if(localHeadControl(cfg.head,'/head/action',body)) return;
+// Head gestures timed to the line: the server sends head_gestures =
+// [{name, at}] ("at" = seconds into the line at voice rate 1, blue/gestures.py)
+// — a nod or shake on an agreeing / disagreeing opener, a tilt on doubt or a
+// question. Scheduled from the speaker's first word; the returned stop()
+// drops what is left when the turn ends (one due within graceMs still lands).
+// Same local-head-else-server routing as the lips; the head caps them itself.
+function headGestureOne(cfg,name){
+  if(typeof localHeadGesture==='function' && localHeadGesture(cfg.head,name,true)) return;
   if(!DRIVES_HEADS) return;
-  try{ fetch('/head/'+cfg.head+'/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }catch(e){}
+  try{ fetch('/head/'+cfg.head+'/gesture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,reply:true})}); }catch(e){}
+}
+function headGesture(cfg,plan,rate){
+  var timers=[];
+  if(!Array.isArray(plan)||!plan.length) return function(){};
+  var r=(rate>0)?rate:1;
+  plan.slice(0,5).forEach(function(g){
+    if(!g||!g.name) return;
+    var ms=Math.max(0,(Number(g.at)||0)/r*1000);
+    timers.push({due:Date.now()+ms, h:setTimeout(function(){headGestureOne(cfg,g.name);},ms)});
+  });
+  return function(graceMs){ var keep=Date.now()+(graceMs||0); timers.forEach(function(t){ if(t.due>keep) clearTimeout(t.h); }); timers=[]; };
 }
 
 function addTurn(cfg,text){ const d=document.createElement('div'); d.className='turn '+cfg.id;
@@ -680,9 +693,9 @@ function speakAs(cfg,text,el,mood,gesture){ return new Promise(resolve=>{
   const rate=voiceRateFor(cfg.id);
   const frames=buildLipFrames(cleanForSpeech(text), rate);   // lips track what's actually SPOKEN
   const est=frames.reduce((s,f)=>s+f[1],0)*1000;   // ~speech duration (ms)
-  let done=false, keepAlive=null, embodied=false;
-  const startEmbodiment=()=>{if(embodied)return;embodied=true;if(el)el.classList.add('speaking');headLip(cfg,frames);headEye(cfg,mood);headGesture(cfg,gesture);};
-  const finish=()=>{ if(done)return; done=true; if(ACTIVE_SPEECH_FINISH===finish) ACTIVE_SPEECH_FINISH=null; if(keepAlive){clearInterval(keepAlive);keepAlive=null;} cancelDuetAudio(); if(embodied){headLipStop(cfg);headEyeRest(cfg);if(el)el.classList.remove('speaking');} resolve(); };
+  let done=false, keepAlive=null, embodied=false, stopGestures=null;
+  const startEmbodiment=()=>{if(embodied)return;embodied=true;if(el)el.classList.add('speaking');headLip(cfg,frames);headEye(cfg,mood);stopGestures=headGesture(cfg,gesture,rate);};
+  const finish=()=>{ if(done)return; done=true; if(ACTIVE_SPEECH_FINISH===finish) ACTIVE_SPEECH_FINISH=null; if(keepAlive){clearInterval(keepAlive);keepAlive=null;} cancelDuetAudio(); if(stopGestures){stopGestures(1500);stopGestures=null;} if(embodied){headLipStop(cfg);headEyeRest(cfg);if(el)el.classList.remove('speaking');} resolve(); };
   ACTIVE_SPEECH_FINISH=finish;
   if(!useTTS){ startEmbodiment();setTimeout(finish, Math.max(1500, est+400)); return; }   // no audio: wait out the lip-flap
   const pref=SERVER_VOICE_PREFS[cfg.id]||{};
@@ -938,7 +951,7 @@ async function oneTurn(speaker, closing){
   if(mail){ MAIL_REPLY={mail:mail, lines:[{name:d.name, text:d.text}]}; }
   else if(MAIL_REPLY && MAIL_REPLY.lines.length===1){ MAIL_REPLY.lines.push({name:d.name, text:d.text}); flushMailReply(); }
   maybeReflect();                 // take stock of the direction in the background, while this head speaks
-  await speakAs(cfg,d.text,el,d.eye_mood,d.head_gesture); return true;
+  await speakAs(cfg,d.text,el,d.eye_mood,d.head_gestures); return true;
 }
 // ---- Live duet mail: email with "duet" in the subject joins the conversation ----
 // While a duet runs (and the checkbox is on), poll Blue's inbox in the background;

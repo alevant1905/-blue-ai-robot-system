@@ -17,6 +17,7 @@ from .memory import MemoryDetector
 from .weather import WeatherDetector
 from .calendar import CalendarDetector
 from .code import CodeDetector
+from .gestures import GestureDetector
 from .simple_detectors import (
     AutomationDetector,
     ContactsDetector,
@@ -43,6 +44,7 @@ __all__ = [
     'WeatherDetector',
     'CalendarDetector',
     'CodeDetector',
+    'GestureDetector',
     'AutomationDetector',
     'ContactsDetector',
     'HabitsDetector',

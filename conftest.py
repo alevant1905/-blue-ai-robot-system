@@ -163,6 +163,20 @@ def _pinned_library(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(D, "_lib_mtime", -1.0)
 
 
+# Head gestures (blue/gestures.py) are read from data/head_gestures.json:
+# Alex's own gestures and the robots' pending proposals. A test reading the
+# live file would plan replies from whatever he last saved, and the proposal
+# tool would write into it. Every test gets an empty store of its own.
+@pytest.fixture(autouse=True)
+def _private_gesture_store(tmp_path, monkeypatch):
+    try:
+        from blue import gestures
+    except Exception:
+        return
+    monkeypatch.setattr(gestures, "_STORE_PATH",
+                        str(tmp_path / "head_gestures.json"))
+
+
 @pytest.fixture(autouse=True)
 def _no_live_vector_store(monkeypatch):
     try:

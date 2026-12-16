@@ -23,7 +23,7 @@ import bluetools as bt
 from flask import Response, jsonify, render_template_string, request
 
 from blue import household as _household
-from blue.agreement import agreement_gesture
+from blue import head as blue_head
 from blue.llm_coordinator import llm_slot
 from blue.mood_eyes import mood_eye_color
 from blue.server.pages.duet import DUET_HTML
@@ -5281,11 +5281,12 @@ def duet_turn():
         # Mood eyes: colour the SPEAKER's eye LEDs to match this line, applied
         # by the duet page when it speaks the turn (same as chat mode).
         resp["eye_mood"] = mood_eye_color(text)
-        # Nod / head-shake if this line opens with strong agreement or
-        # disagreement with the other robot.
-        _gesture = agreement_gesture(text)
-        if _gesture:
-            resp["head_gesture"] = _gesture
+        # Head gestures timed to the words that cue them (blue/gestures.py):
+        # a nod or shake on an agreeing / disagreeing opener, a tilt on doubt
+        # or a question, capped by the SPEAKER's head settings.
+        _plan = blue_head.reply_gestures(req.sp.get("head", req.speaker), text)
+        if _plan:
+            resp["head_gestures"] = _plan
     if req.protocol:
         # The page uses these to surface phase changes and job swaps as notes.
         resp.update({"phase": beats.ph_name, "phaseNote": beats.ph_gloss, "job": beats.proto_job})

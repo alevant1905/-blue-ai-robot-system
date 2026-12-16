@@ -10,6 +10,7 @@ import json
 import bluetools as bt
 from flask import Response, jsonify, render_template_string, request
 
+from blue import gestures as blue_gestures
 from blue import head as blue_head
 from blue.server.pages.head import HEAD_HTML, HEADS_HTML, OHBOT_HEADS_JS
 
@@ -387,6 +388,112 @@ def register(app):
         the blockage, buzzes and overheats). The lips re-attach on the next lip
         command — talking, lip test/sweep, a lip slider — or on reset."""
         return jsonify({"ok": bool(blue_head.get_head(robot).lip_relax())})
+
+
+    # ---- Gestures (blue/gestures.py) --------------------------------------
+    # The library is shared by every robot; the per-reply cap is per head.
+    # Every robot-scoped variant exists because the /head page rewrites all
+    # its /head/* calls to /head/<robot>/*.
+
+    def _gesture_payload(h):
+        cal = h.get_calibration()
+        return {
+            "ok": True,
+            "gestures": [blue_gestures.to_json(g) for g in blue_gestures.library()],
+            "proposals": blue_gestures.proposals(),
+            "cues": list(blue_gestures.CUES),
+            "motors": [{"id": m, "name": blue_gestures.MOTOR_NAMES[m],
+                        "max_offset": blue_gestures.MAX_OFFSET[m]}
+                       for m in blue_gestures.GESTURE_MOTORS],
+            "limits": {"max_frames": blue_gestures.MAX_FRAMES,
+                       "max_duration": blue_gestures.MAX_DURATION,
+                       "size": [blue_gestures.SIZE_MIN, blue_gestures.SIZE_MAX],
+                       "max_per_reply": blue_gestures.MAX_PER_REPLY_LIMIT,
+                       "min_gap": list(blue_gestures.MIN_GAP_RANGE)},
+            "settings": {"max_per_reply": cal["gesture_max_per_reply"],
+                         "min_gap": cal["gesture_min_gap"]},
+            "supported_motors": cal["supported_motors"],
+            "driver": h.driver,
+        }
+
+    @app.route('/head/gestures', methods=['GET'])
+    @app.route('/head/<robot>/gestures', methods=['GET'])
+    def head_gestures(robot='blue'):
+        """The gesture library, Blue's pending proposals and this head's
+        reply-gesture settings — everything the /head editor shows."""
+        return jsonify(_gesture_payload(blue_head.get_head(robot)))
+
+    @app.route('/head/gesture', methods=['POST'])
+    @app.route('/head/<robot>/gesture', methods=['POST'])
+    def head_gesture_play(robot='blue'):
+        """Play a gesture: {"name"} from the library, or {"gesture": {...}} to
+        try an unsaved one from the editor. {"reply": true} = cued by speech
+        (the chat/duet pages): it must be enabled and the head's cap applies."""
+        h = blue_head.get_head(robot)
+        d = request.get_json(silent=True) or {}
+        inline = d.get('gesture')
+        if inline is not None and not isinstance(inline, dict):
+            return jsonify({"ok": False, "error": "gesture must be an object"}), 400
+        reply = bool(d.get('reply')) and inline is None
+        result = h.play_gesture(name=d.get('name'), gesture=inline, reply=reply)
+        if reply and not result.get("played"):
+            bt.log.info(f"[GESTURE] {robot} {d.get('name')} skipped: {result.get('reason')}")
+        return jsonify(result)
+
+    @app.route('/head/gesture-save', methods=['POST'])
+    @app.route('/head/<robot>/gesture-save', methods=['POST'])
+    def head_gesture_save(robot='blue'):
+        """Alex's editor: add a gesture or change one (a built-in's change is
+        kept beside the original, which Restore brings back)."""
+        d = request.get_json(silent=True) or {}
+        g, notes = blue_gestures.save_gesture(d.get('gesture'))
+        if g is None:
+            return jsonify({"ok": False, "error": "; ".join(notes) or "not saved",
+                            "notes": notes}), 400
+        payload = _gesture_payload(blue_head.get_head(robot))
+        payload.update({"saved": blue_gestures.to_json(g), "notes": notes})
+        return jsonify(payload)
+
+    @app.route('/head/gesture-delete', methods=['POST'])
+    @app.route('/head/<robot>/gesture-delete', methods=['POST'])
+    def head_gesture_delete(robot='blue'):
+        """Delete one of Alex's gestures, or restore a built-in's original."""
+        d = request.get_json(silent=True) or {}
+        ok = blue_gestures.delete_gesture(d.get('name'))
+        payload = _gesture_payload(blue_head.get_head(robot))
+        payload["ok"] = bool(ok)
+        return jsonify(payload)
+
+    @app.route('/head/gesture-config', methods=['POST'])
+    @app.route('/head/<robot>/gesture-config', methods=['POST'])
+    def head_gesture_config(robot='blue'):
+        """This head's cap: gestures per reply (0 = off) and the least gap."""
+        h = blue_head.get_head(robot)
+        d = request.get_json(silent=True) or {}
+        try:
+            h.set_gesture_params(max_per_reply=d.get('max_per_reply'),
+                                 min_gap=d.get('min_gap'))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "numbers expected"}), 400
+        cal = h.get_calibration()
+        return jsonify({"ok": True, "max_per_reply": cal["gesture_max_per_reply"],
+                        "min_gap": cal["gesture_min_gap"]})
+
+    @app.route('/head/gesture-proposal', methods=['POST'])
+    @app.route('/head/<robot>/gesture-proposal', methods=['POST'])
+    def head_gesture_proposal(robot='blue'):
+        """Alex approves or rejects a gesture a robot proposed. Until he
+        approves it, a proposal plays nowhere except his own Try button."""
+        d = request.get_json(silent=True) or {}
+        decision = (d.get('decision') or '').strip().lower()
+        if decision not in ('approve', 'reject'):
+            return jsonify({"ok": False, "error": "decision must be approve or reject"}), 400
+        ok, saved, notes = blue_gestures.decide_proposal(
+            str(d.get('id') or ''), decision == 'approve')
+        payload = _gesture_payload(blue_head.get_head(robot))
+        payload.update({"ok": bool(ok), "notes": notes,
+                        "saved": blue_gestures.to_json(saved) if saved else None})
+        return jsonify(payload), (200 if ok else 400)
 
 
 

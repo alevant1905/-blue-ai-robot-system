@@ -33,6 +33,53 @@ RAW_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "propose_head_gesture",
+            "description": (
+                "Propose a new head gesture, or a change to one, for Alex to approve. A gesture is a "
+                "few timed key poses of your head motors, each an offset from your rest position, then "
+                "back to rest; it plays while you talk, on the word in your reply that cues it. This "
+                "only SAVES A PROPOSAL: nothing moves and nothing changes until Alex tries it and "
+                "approves it on his /head page. Motors and their largest offsets: HeadNod (+ lifts the "
+                "chin, -3..3), HeadTurn (turns the head, -3..3), HeadRoll (tilts the head sideways, "
+                "-2.5..2.5), EyeTurn (eyes left/right, -3..3), EyeTilt (eyes up/down, -3..3), LidBlink "
+                "(eyelids, negative closes them, -8 = shut). The lips are never part of a gesture: "
+                "lip-sync has them. At most 12 frames and 4 seconds. The gestures you already have: "
+                "nod_yes (agreeing), shake_no (disagreeing), skeptical_tilt (doubt), curious_tilt "
+                "(asking a question)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Short snake_case name, e.g. 'slow_nod'. An existing name proposes a change to that gesture."},
+                    "label": {"type": "string", "description": "Readable name for Alex's page, e.g. 'Slow nod'."},
+                    "cue": {
+                        "type": "string",
+                        "enum": ["agree", "disagree", "doubt", "question", "surprise", "thinking", "none"],
+                        "description": "What in your reply sets it off; 'none' = only played by hand."
+                    },
+                    "frames": {
+                        "type": "array",
+                        "description": "Key poses in time order. t = seconds from the start; speed = 1 (slow) to 10 (fast); pose = {motor name: offset from rest}, e.g. {\"HeadRoll\": 1.5, \"LidBlink\": -2}.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "t": {"type": "number"},
+                                "speed": {"type": "number"},
+                                "pose": {"type": "object", "additionalProperties": {"type": "number"}}
+                            },
+                            "required": ["t", "pose"]
+                        }
+                    },
+                    "duration": {"type": "number", "description": "Seconds from the start until you are back at rest (at most 4)."},
+                    "reason": {"type": "string", "description": "One or two sentences for Alex: what it expresses and when you would use it."}
+                },
+                "required": ["name", "cue", "frames", "reason"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "head_eye_color",
             "description": "Change the colour of Blue's eye LEDs. Each channel is 0-10 (e.g. r=0 g=0 b=10 for blue, r=10 g=2 b=8 for warm pink).",
             "parameters": {
