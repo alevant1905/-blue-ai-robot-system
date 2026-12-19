@@ -29,7 +29,10 @@ import bluetools as bt  # before blue.server.*: the package imports it
 from blue_identity import (
     bulk_paste_recall_words,
     bulk_paste_stub,
+    identity_request_kind,
     is_bulk_paste,
+    is_family_overview_request,
+    known_household_target,
     recalled_evidence_fallback,
 )
 from blue_memory_improved import EnhancedMemorySystem
@@ -586,6 +589,88 @@ def test_what_alex_says_still_teaches(learner):
     assert facts == {"allergy": "Peanuts"}
     assert "the dean meets us on tuesday" in notes
     assert prompts
+
+
+# --------------------------------------------------------------------------
+# The question after a paste (2026-12-19)
+# --------------------------------------------------------------------------
+# Someone on the podcast asks who he is. Read as Alex's question, that made
+# Blue's reply an identity answer without his name: the reply and the
+# transcript went from the thread, and "can't you read the whole transcript?"
+# was answered no, three minutes after he had.
+
+INTERVIEW = ("Who are you? How have you changed? What do you know about my "
+             "family? " + "\n0:12 It is a harness around a local model." * 1500)
+INTERVIEW_FILE = ('[Attached document: episode-143.txt]\n"""\n' + INTERVIEW[:7900]
+                  + '\n"""\n\nplease take a look at the attached document.')
+ABOUT_IT = ("Having read all of it, the opening is not the Chomsky story. It is "
+            "the moment you decided to connect with students, not police them.")
+FOLLOW_UP = "do you think it went okay?"
+
+
+def _after(document, reply=ABOUT_IT):
+    return [{"role": "user", "content": document},
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": FOLLOW_UP}]
+
+
+@pytest.mark.parametrize("document", [INTERVIEW, INTERVIEW_FILE],
+                         ids=["paste", "attachment"])
+def test_the_document_is_still_there_for_the_next_question(chat, document):
+    chat.model.queue("It went well. The students will hear themselves in it.")
+    response = chat.ask(FOLLOW_UP, messages=_after(document))
+    assert response.status_code == 200
+    sent = [message.get("content") for message in chat.model.main[-1]["messages"]]
+    assert document in sent
+    assert ABOUT_IT in sent
+
+
+def test_a_dropped_reply_leaves_the_document(chat):
+    """An ordinary question goes with its failed reply; a document stays."""
+    failed = "I'm having trouble connecting."
+    kept = bt._sanitize_inbound_messages(_after(INTERVIEW, failed))
+    assert [m["content"] for m in kept] == [INTERVIEW, FOLLOW_UP]
+    kept = bt._sanitize_inbound_messages(_after("who is Hexia?", failed))
+    assert [m["content"] for m in kept] == [FOLLOW_UP]
+
+
+def test_a_document_asks_nothing():
+    for document in (INTERVIEW, INTERVIEW_FILE,
+                     "Who is Stella? " + INTERVIEW):
+        assert identity_request_kind(document) is None
+        assert not is_family_overview_request(document)
+        assert known_household_target(document) is None
+    # The words beside an attachment are Alex's.
+    beside = INTERVIEW_FILE.replace("please take a look at the attached document.",
+                                    "who are you?")
+    assert identity_request_kind(beside) == "identity"
+    assert identity_request_kind("who are you?") == "identity"
+    assert known_household_target("who is Stella?") == "stella"
+
+
+def test_a_document_brings_in_no_family_or_self_history(chat, monkeypatch):
+    monkeypatch.setattr(bt, "_family_ground_truth_block",
+                        lambda *a, **k: "<family>the roster</family>")
+    monkeypatch.setattr(bt._continuity_routes, "change_history_block",
+                        lambda *a, **k: "<self_history>the record</self_history>")
+    chat.ask(INTERVIEW)
+    assert "the roster" not in chat.model.system_prompt
+    assert "the record" not in chat.model.system_prompt
+    chat.ask("write a short poem for my daughters")
+    assert "the roster" in chat.model.system_prompt
+
+
+@pytest.mark.parametrize("document", [INTERVIEW, INTERVIEW_FILE],
+                         ids=["paste", "attachment"])
+def test_a_reply_to_a_document_is_no_reply_error_in_the_journal(
+        continuity_module, document):
+    """He noted "missing_name pipeline errors" as bugs for Alex to fix."""
+    route = continuity_module
+    route.note_exchange("blue", document, ABOUT_IT, user_name="Alex")
+    hub = route.HUB["blue"]
+    episode = hub.store.list_episodes(kind="exchange")[0]
+    summary, issue = hub._episode_context_summary(episode)
+    assert issue == "" and "reply error" not in summary
 
 
 # --------------------------------------------------------------------------

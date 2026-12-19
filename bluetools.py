@@ -100,6 +100,7 @@ from blue_identity import (
     identity_reply_topics,
     identity_request_kind,
     identity_response_problem,
+    is_bulk_paste,
     is_casual_catch_up,
     is_family_overview_request,
     is_jspace_presence_request,
@@ -15904,6 +15905,10 @@ def _sanitize_inbound_messages(messages: list, robot: str = "blue") -> list:
     are removed together. Leaving the question dangling made the model answer
     it alongside the new live question ("who is Hexia?" bled into "who is
     Stella?"). Canonical facts reconstruct the useful context instead.
+
+    A document stays when the reply to it goes: nothing reconstructs that. A
+    pasted podcast transcript went with its reply, and "can't you read the
+    whole transcript?" was answered no (2026-12-19).
     """
     if not messages:
         return messages
@@ -15970,7 +15975,8 @@ def _sanitize_inbound_messages(messages: list, robot: str = "blue") -> list:
 
     def _drop_previous_user() -> None:
         nonlocal dropped_prompt_pairs
-        if out and out[-1].get("role") == "user":
+        if (out and out[-1].get("role") == "user"
+                and not is_bulk_paste(out[-1].get("content"))):
             out.pop()
             dropped_prompt_pairs += 1
 

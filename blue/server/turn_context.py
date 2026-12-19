@@ -140,7 +140,8 @@ def build(messages: List[Dict[str, Any]], *, _grounded_reply, _self_request_kind
     # ground truth is present rather than only caught on output.
     if (last_user_msg and isinstance(last_user_msg, str)
             and user_name not in bt._CHAT_ONLY_USERS
-            and bt._asks_about_the_family(last_user_msg, _self_request_kind)):
+            and bt._asks_about_the_family(
+                bt._intent_text(last_user_msg), _self_request_kind)):
         try:
             _fam_block = bt._family_ground_truth_block()
             if _fam_block:
@@ -158,7 +159,7 @@ def build(messages: List[Dict[str, Any]], *, _grounded_reply, _self_request_kind
     # invented Peter Singer arc, 2026-07-13).
     if (robot in bt._continuity_routes.ROBOTS and last_user_msg
             and isinstance(last_user_msg, str)
-            and (bt._SELF_EVOLUTION_RE.search(last_user_msg)
+            and (bt._SELF_EVOLUTION_RE.search(bt._intent_text(last_user_msg))
                  or _self_request_kind in {
                      "evolution", "origin", "self_memory", "identity_more",
                  })):

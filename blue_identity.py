@@ -998,8 +998,12 @@ def identity_request_kind(text: str, *,
     `class_greetings` False leaves a greeting to "my class" or "the
     students" unclassified: on the kids' page that is Vilda's class, greeted
     like anyone else (the chat page passes it; see contextual_identity_
-    request_kind). "introduce yourself" is an introduction either way."""
-    text = text or ""
+    request_kind). "introduce yourself" is an introduction either way.
+
+    Only the user's own words ask. A podcast transcript with a "who are
+    you?" in it made Blue's reply an identity answer that lacked his name, so
+    the reply and the transcript were dropped from the thread (2026-12-19)."""
+    text = bulk_paste_own_words(text)
     if _META_FEEDBACK_RE.search(text):
         return None
     if _JSPACE_PRESENCE_RE.search(text) or _JSPACE_REQUEST_RE.search(text):
@@ -1945,7 +1949,7 @@ def self_state_focus_hint(
 
 def is_family_overview_request(text: str) -> bool:
     """Return True when the user asks for the canonical family roster."""
-    return bool(_FAMILY_OVERVIEW_RE.search(text or ""))
+    return bool(_FAMILY_OVERVIEW_RE.search(bulk_paste_own_words(text)))
 
 
 def is_family_detail_request(text: str) -> bool:
@@ -3281,10 +3285,10 @@ def bulk_paste_recall_words(text) -> str:
 
 
 def bulk_paste_own_words(text) -> str:
-    """The user's own words in a message, for learning facts about the user:
-    those beside an attachment, uncut, and nothing of a long paste. "I live
-    in…" in a pasted transcript is whoever was speaking. Ordinary text comes
-    back unchanged."""
+    """The user's own words in a message, for learning facts about the user
+    and telling what the user asked: those beside an attachment, uncut, and
+    nothing of a long paste. "I live in…" and "who are you?" in a pasted
+    transcript are whoever was speaking. Ordinary text comes back unchanged."""
     if not is_bulk_paste(text):
         return text if isinstance(text, str) else ""
     return _beside_attachment(text) if _ATTACHED_DOCUMENT_RE.search(text) else ""
@@ -3378,7 +3382,8 @@ _HOUSEHOLD_ABOUT_RE = re.compile(
 
 def known_household_target(text: str) -> Optional[str]:
     """Resolve a simple natural question about a canonical household member."""
-    match = _WHO_IS_RE.search(text or "") or _HOUSEHOLD_ABOUT_RE.search(text or "")
+    text = bulk_paste_own_words(text)
+    match = _WHO_IS_RE.search(text) or _HOUSEHOLD_ABOUT_RE.search(text)
     if not match:
         return None
     candidate = re.sub(r"\s+", " ", match.group(1).strip().lower())
