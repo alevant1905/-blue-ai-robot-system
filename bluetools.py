@@ -1748,6 +1748,13 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = False
 
 
+# What a proxy adds to a request it passes on. Tailscale Serve sends several;
+# any one of them ends locality, so losing one on the way does not open Blue.
+_PROXIED_REQUEST_HEADERS = (
+    "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded",
+    "Tailscale-User-Login", "Tailscale-Headers-Info")
+
+
 def _is_local_request() -> bool:
     """True only for a request that really came from this machine.
 
@@ -1759,9 +1766,10 @@ def _is_local_request() -> bool:
     A proxied request carries X-Forwarded-For; the Ohbot client and the PC
     browser never send one. The header's VALUE is deliberately not consulted,
     because a client can set that itself: only its presence counts, and
-    adding one can make a caller look more remote, never less.
+    adding one can make a caller look more remote, never less. The web server
+    must hand it on (blue/serving.py): Waitress deleted it by default.
     """
-    if request.headers.get("X-Forwarded-For"):
+    if any(request.headers.get(name) for name in _PROXIED_REQUEST_HEADERS):
         return False
     return (request.remote_addr or "") in ("127.0.0.1", "::1", "localhost")
 
@@ -16742,8 +16750,9 @@ if __name__ == "__main__":
         print("[NET] Waitress is not installed; using Flask's local/LAN development server")
         app.run(host=_bind_host, port=PROXY_PORT, debug=False, threaded=True)
     else:
+        from blue.serving import WAITRESS_OPTIONS
         print("[NET] Serving with Waitress")
-        serve(app, host=_bind_host, port=PROXY_PORT, threads=8)
+        serve(app, host=_bind_host, port=PROXY_PORT, **WAITRESS_OPTIONS)
 
 
 # --- Image/document upload endpoints --- (routes live in blue/server/routes/documents.py;

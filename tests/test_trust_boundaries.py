@@ -95,6 +95,68 @@ def test_a_proxied_request_is_not_local(client):
     assert r.status_code in (302, 401), "a Tailscale peer must authenticate"
 
 
+@pytest.fixture
+def served(client, monkeypatch):
+    """Blue behind the web server run.py starts him with, on a spare port.
+
+    Flask's test client hands the app whatever headers a test names. Waitress
+    does not: it deleted X-Forwarded-For, so every test above passed while the
+    live server let any tailnet device in without the password (2026-12-19).
+    """
+    import http.client
+    import threading
+
+    import waitress
+
+    import run
+
+    options = {}
+    monkeypatch.setattr(waitress, "serve", lambda app, **kw: options.update(kw))
+    run.serve_app(bt.app, "127.0.0.1", 0)
+    server = waitress.create_server(bt.app, **options)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    def status(path, method="GET", **headers):
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", server.effective_port, timeout=20)
+        try:
+            connection.request(method, path, headers={
+                name.replace("_", "-"): value for name, value in headers.items()})
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    yield status
+    server.close()
+    thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("marker", [
+    {"X_Forwarded_For": "100.99.99.99"},
+    {"X_Forwarded_For": "127.0.0.1"},
+    {"Tailscale_User_Login": "someone@example.com"},
+], ids=["forwarded", "forged as local", "only the tailscale login"])
+def test_the_real_server_asks_a_tailscale_device_for_the_password(served, marker):
+    assert served("/documents", **marker) == 401
+    assert served("/documents", Accept="text/html", **marker) == 302
+    assert served("/head/blue/reconnect", method="POST", **marker) == 401
+
+
+def test_the_real_server_asks_nothing_of_this_pc(served):
+    assert served("/documents") == 200
+
+
+def test_both_ways_of_starting_blue_keep_the_header():
+    """`python bluetools.py` serves from its own __main__ block."""
+    import pathlib
+    for name in ("run.py", "bluetools.py"):
+        source = (pathlib.Path(bt.__file__).parent / name).read_text(encoding="utf-8")
+        calls = [line.strip() for line in source.splitlines()
+                 if line.strip().startswith("serve(app")]
+        assert calls and all("**WAITRESS_OPTIONS" in call for call in calls), name
+
+
 def test_the_value_of_the_forwarded_header_is_not_believed(client):
     """It is client-settable, so only its presence may be read.
 

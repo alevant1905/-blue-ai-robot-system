@@ -67,8 +67,9 @@ def serve_app(app, host: str, port: int) -> None:
         app.run(host=host, port=port, debug=False, threaded=True)
         return
 
+    from blue.serving import WAITRESS_OPTIONS
     print("   Serving with Waitress")
-    serve(app, host=host, port=port, threads=8)
+    serve(app, host=host, port=port, **WAITRESS_OPTIONS)
 
 
 def print_banner():
