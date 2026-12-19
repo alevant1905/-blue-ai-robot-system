@@ -3218,6 +3218,13 @@ def _clip_at_word(text: str, limit: int) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
 
+def _beside_attachment(text: str) -> str:
+    """What the user typed around the attached documents, whole."""
+    own = _ATTACHMENT_BLOCK_RE.sub(" ", text)
+    # Unclosed quoting: only what precedes the attachment is the user's.
+    return re.split(r"\[attached document:", own, flags=re.IGNORECASE)[0].strip()
+
+
 def _bulk_paste_parts(text: str):
     """(document names, opening line, the user's own words) of a bulk paste.
 
@@ -3231,10 +3238,7 @@ def _bulk_paste_parts(text: str):
     if not names:
         first = next((line for line in text.splitlines() if line.strip()), "")
         return [], _clip_at_word(first, _PASTE_LABEL_CHARS), ""
-    own = _ATTACHMENT_BLOCK_RE.sub(" ", text)
-    # Unclosed quoting: only what precedes the attachment is the user's.
-    own = re.split(r"\[attached document:", own, flags=re.IGNORECASE)[0]
-    return names, "", _clip_at_word(own, _PASTE_ASK_CHARS)
+    return names, "", _clip_at_word(_beside_attachment(text), _PASTE_ASK_CHARS)
 
 
 def bulk_paste_stub(text, speaker: str = "Alex",
@@ -3274,6 +3278,16 @@ def bulk_paste_recall_words(text) -> str:
         return text if isinstance(text, str) else ""
     names, _, ask = _bulk_paste_parts(text)
     return " ".join(part for part in (*names, ask) if part)
+
+
+def bulk_paste_own_words(text) -> str:
+    """The user's own words in a message, for learning facts about the user:
+    those beside an attachment, uncut, and nothing of a long paste. "I live
+    in…" in a pasted transcript is whoever was speaking. Ordinary text comes
+    back unchanged."""
+    if not is_bulk_paste(text):
+        return text if isinstance(text, str) else ""
+    return _beside_attachment(text) if _ATTACHED_DOCUMENT_RE.search(text) else ""
 
 
 def _recorded_line_as_said(item: str, first: bool) -> str:

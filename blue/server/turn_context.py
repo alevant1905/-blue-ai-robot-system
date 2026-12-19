@@ -51,8 +51,15 @@ def build(messages: List[Dict[str, Any]], *, _grounded_reply, _self_request_kind
             if should_inject:
                 # A chat turn: a long message here is a pasted document, and
                 # recall searches by the words beside it, not by its text.
-                historical_context = bt.memory_system.build_context(
-                    messages, user_name=user_name, robot=robot, chat_turn=True)
+                try:
+                    historical_context = bt.memory_system.build_context(
+                        messages, user_name=user_name, robot=robot, chat_turn=True)
+                except Exception:
+                    # A failed lookup costs the memories, not the reply: one
+                    # SQL error here answered a pasted transcript with
+                    # "Error: LIKE or GLOB pattern too complex" (2026-12-19).
+                    bt.log.exception("[MEMORY] recall failed; answering without it")
+                    historical_context = []
                 # Library focus active: drop the cross-conversation
                 # SEMANTIC recall blocks so a past chat about a different
                 # course/topic can't bleed into a focused conversation.

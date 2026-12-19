@@ -39,6 +39,7 @@ from blue_identity import (
     asked_after_himself,
     asks_for_class_reply,
     asks_for_recall,
+    bulk_paste_own_words,
     bulk_paste_recall_words,
     bulk_paste_stub,
     derive_ages,
@@ -109,6 +110,9 @@ SESSION_HISTORY_INJECT = 3           # How many recent day-recaps to put in the 
 NAME_ALIAS_MIN_RATIO = 0.88          # difflib ratio for "same name, spelled differently"
 NAME_LEXICON_TTL_SEC = 300           # Re-read the store's names at most this often
 NAME_MAX_SEARCH_TERMS = 4            # Cap the extra lookups one query can trigger
+# SQLite refuses a LIKE pattern over 50,000 bytes with "LIKE or GLOB pattern
+# too complex". Counted in bytes, the two % signs included.
+LIKE_PATTERN_MAX_BYTES = 50_000
 
 # A run of one to three capitalised words: "Svetlana", "Sara Matthews",
 # "Wilfrid Laurier University". Three-letter minimum keeps initials and "I" out.
@@ -1182,6 +1186,16 @@ class EnhancedMemorySystem:
         if not messages:
             return False
 
+        # 0) A document handed over says nothing about Alex. A podcast
+        #    transcript's "remember their conversations" became a note Alex
+        #    had asked for, and its "I live in…" would be Alex's address.
+        messages = [
+            {**m, "content": bulk_paste_own_words(m["content"])}
+            if m.get("role") == "user" and is_bulk_paste(m.get("content"))
+            else m
+            for m in messages
+        ]
+
         # 1) Regex extraction always runs (instant, free).
         found_regex = self._regex_extract_facts(messages)
 
@@ -1850,7 +1864,15 @@ class EnhancedMemorySystem:
         sql += " ORDER BY importance DESC LIMIT ?"
         params.append(top_k)
 
-        for row in conn.execute(sql, params).fetchall():
+        # A query past SQLite's limit is a document, and no memory holds one
+        # word for word. Sent anyway, it raised, and the turn with it: a
+        # pasted YouTube transcript was answered "Error: LIKE or GLOB pattern
+        # too complex" (2026-12-19).
+        keyword_rows = (
+            conn.execute(sql, params).fetchall()
+            if len(pattern.encode("utf-8", "replace")) <= LIKE_PATTERN_MAX_BYTES
+            else [])
+        for row in keyword_rows:
             row_id = row["id"]
             if not any(r["id"] == row_id for r in results):
                 results.append({
@@ -2052,8 +2074,11 @@ class EnhancedMemorySystem:
             })
 
         # 2) Semantic search for topically-relevant memories (skip if no anchor).
-        if user_msg and len(user_msg.strip()) >= 3:
-            relevant = self.search_memories(user_msg, top_k=TOP_K_CONTEXT)
+        #    A pasted document searches by the words beside it, as the recall
+        #    blocks below do, so a long paste with none skips this.
+        searched_msg = _searched_text(user_msg, chat_turn)
+        if searched_msg and len(searched_msg.strip()) >= 3:
+            relevant = self.search_memories(searched_msg, top_k=TOP_K_CONTEXT)
             # Drop any memory whose content is already represented in the facts
             # block (avoid double-injection of the same name/location), and
             # any memory that looks like junk legacy extraction.
@@ -2102,8 +2127,8 @@ class EnhancedMemorySystem:
 
         # 2a) Proactive nudge: a memory so strongly relevant Blue should
         #     consider actively raising it, not just use it as background.
-        if user_msg and len(user_msg.strip()) >= 4:
-            proactive = self.get_proactive_memories(user_msg)
+        if searched_msg and len(searched_msg.strip()) >= 4:
+            proactive = self.get_proactive_memories(searched_msg)
             if proactive:
                 context_parts.append({
                     "role": "system",

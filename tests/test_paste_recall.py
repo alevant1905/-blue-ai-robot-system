@@ -464,6 +464,131 @@ def test_the_chat_route_says_its_turn_is_a_chat_turn(chat, monkeypatch):
 
 
 # --------------------------------------------------------------------------
+# A paste past SQLite's 50,000-byte LIKE limit (2026-12-19)
+# --------------------------------------------------------------------------
+# The transcript panel of a YouTube video, pasted whole, was searched for in
+# the memory store as one phrase. SQLite raised, and the reply was "Error:
+# LIKE or GLOB pattern too complex", three times.
+
+def _remember(memory, subject, content):
+    conn = memory._conn()
+    conn.execute(
+        "INSERT INTO memories (id, type, subject, content, importance, "
+        "created_at) VALUES (?, 'person', ?, ?, 0.5, ?)",
+        (subject, subject, content, _at(3, 9).isoformat()))
+    conn.commit()
+    conn.close()
+
+
+def test_a_transcript_past_the_sqlite_limit_gets_a_reply(chat, scratch, monkeypatch):
+    _remember(scratch, "Sarah Matthews", "colleague at Laurier")
+    monkeypatch.setattr(bt.memory_system, "build_context", scratch.build_context)
+    chat.model.queue("That's a long conversation about consciousness.")
+    response = chat.ask(PASTE)
+
+    assert response.status_code == 200
+    assert reply_of(response) == "That's a long conversation about consciousness."
+    assert chat.model.last_user_message.endswith(PASTE[-200:])
+    assert len(chat.model.last_user_message) >= len(PASTE)
+    assert chat.executed == []
+
+
+def test_a_failed_recall_costs_the_memories_not_the_reply(chat, monkeypatch):
+    def build_context(*args, **kwargs):
+        raise RuntimeError("database disk image is malformed")
+
+    monkeypatch.setattr(bt.memory_system, "build_context", build_context)
+    chat.model.queue("Memory is a strange thing to be made of.")
+    response = chat.ask("what do you make of memory?")
+    assert response.status_code == 200
+    assert reply_of(response) == "Memory is a strange thing to be made of."
+
+
+@pytest.mark.parametrize("filler", ["a" * 49_998, "a" * 49_999, "я" * 25_000],
+                         ids=["at the limit", "one byte over", "over in bytes"])
+def test_any_length_of_query_can_be_searched(scratch, filler):
+    """The duet and the panel call search_memories themselves. A name in a
+    long query is still found."""
+    _remember(scratch, "Sarah Matthews", "colleague at Laurier")
+    assert scratch.search_memories(filler) == []
+    found = scratch.search_memories(f"Sarah Matthews, {filler}")
+    assert [memory["subject"] for memory in found] == ["Sarah Matthews"]
+
+
+@pytest.mark.parametrize("text, chat_turn, searched", [
+    (PASTE, True, []),
+    (ATTACHED, True, [bulk_paste_recall_words(ATTACHED)] * 2),
+    (TYPED, True, [TYPED] * 2),
+    (PASTE, False, [PASTE] * 2),
+], ids=["paste", "attachment", "typed", "not chat"])
+def test_relevant_memories_are_searched_by_the_words_beside_a_paste(
+        scratch, monkeypatch, text, chat_turn, searched):
+    asked = []
+    monkeypatch.setattr(scratch, "search_memories",
+                        lambda query, **kwargs: asked.append(query) or [])
+    monkeypatch.setattr(scratch, "get_proactive_memories",
+                        lambda query: asked.append(query))
+    scratch.build_context([{"role": "user", "content": text}], chat_turn=chat_turn)
+    assert asked == searched
+
+
+SPOKEN = ("My name is Sanji. I live in Princeton. I'm allergic to peanuts. "
+          "Please remember their conversations. ")
+
+
+@pytest.fixture
+def learner(tmp_path, monkeypatch):
+    """What one user turn teaches: {fact: value}, [notes], [model prompts]."""
+    import blue_memory_improved as bmi
+    prompts = []
+    monkeypatch.setattr(bmi, "LLM_EXTRACTION_ENABLED", True)
+    monkeypatch.setattr(bmi, "_LLM_LAST_RUN_TS", 0.0)
+    monkeypatch.setattr(bmi, "_llm_extract",
+                        lambda prompt, **kwargs: prompts.append(prompt) or "")
+    memory = EnhancedMemorySystem(str(tmp_path / "learned.db"))
+
+    def learn(text):
+        memory.extract_and_save_facts([
+            {"role": "user", "content": text},
+            {"role": "assistant", "content": "Noted."}])
+        conn = memory._conn()
+        facts = dict(tuple(row) for row in conn.execute(
+            "SELECT fact_key, fact_value FROM facts"))
+        notes = [row[0] for row in conn.execute("SELECT content FROM memories")]
+        conn.close()
+        return facts, notes, prompts
+    return learn
+
+
+@pytest.mark.parametrize("text", [
+    SPOKEN + PASTE,
+    '[Attached document: talk.txt]\n"""\n' + SPOKEN + '\n"""\n\nsummarize this',
+], ids=["paste", "attachment"])
+def test_a_document_teaches_nothing_about_alex(learner, text):
+    """"I live in Princeton" is whoever was speaking."""
+    assert learner(text) == ({}, [], [])
+
+
+def test_the_words_beside_an_attachment_still_teach(learner):
+    own = ("this is the talk we went to last week, and I want a summary of it "
+           "for the DH399 class when you have the time to read it closely. "
+           "please remember that the dean meets us on tuesday.")
+    facts, notes, prompts = learner(
+        '[Attached document: talk.txt]\n"""\n' + SPOKEN + '\n"""\n\n' + own)
+    assert facts == {}
+    assert notes == ["the dean meets us on tuesday"]
+    assert prompts and "Sanji" not in prompts[0] and "the dean" in prompts[0]
+
+
+def test_what_alex_says_still_teaches(learner):
+    facts, notes, prompts = learner(
+        "I'm allergic to peanuts. Please remember that the dean meets us on tuesday.")
+    assert facts == {"allergy": "Peanuts"}
+    assert "the dean meets us on tuesday" in notes
+    assert prompts
+
+
+# --------------------------------------------------------------------------
 # The same builders outside chat: email, panel, duet
 # --------------------------------------------------------------------------
 # Their queries are assembled from several pieces and pass 2,000 characters
